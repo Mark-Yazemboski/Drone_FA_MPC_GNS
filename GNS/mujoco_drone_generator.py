@@ -88,14 +88,16 @@ FILES
   drone_scenarios.py       reference waypoints, push profiles, attitude targets
   drone_controllers.py     quad and fully actuated controllers, allocation
   mujoco_drone_backend.py  MJCF, mass properties, the MuJoCo plant
+  isaac_drone_backend.py   the same plant in Isaac Sim (PhysX); entry point for Isaac runs
+  isaac_drone_asset.py     the drone as a USD asset (same parts and mass properties)
   this file                GenSettings, one trajectory, the driver, the CLI
-An AM-Bench port replaces only the backend (same plant calls).
 
 Run:  python mujoco_drone_generator.py --out data/mj_drone_wind --n 1200
       python mujoco_drone_generator.py --out data/mj_hexa --n 1200 --drone fa_hexa
       python mujoco_drone_generator.py --out data/mj_drone_wind --n 1200 --wind-max 3   (override wind)
       python mujoco_drone_generator.py --out data/mj_drone --n 5 --verify
       python mujoco_drone_generator.py --replay data/mj_drone/3.pt   (viewer)
+      python isaac_drone_backend.py --out data/is_hexa --n 1200 --drone fa_hexa   (Isaac Sim, same flags)
 On ROAR, split with --start (array task index * n) so seeds never overlap.
 """
 
@@ -104,6 +106,7 @@ import dataclasses
 import json
 import math
 import os
+import time
 
 
 import mujoco
@@ -200,6 +203,10 @@ class GenSettings:
     # stretched (drone_scenarios.limit_segment_accel).
     accel_frac: float = 0.5
 
+    # ---- Isaac backend only: AM-Bench's rotor aero models (ambench.disturbance.aerodynamic) ----
+    ambench_ground_effect: bool = True
+    ambench_wall_effect: bool = True
+
 
 # Settings that differ for a drone preset (python mujoco_drone_generator.py --drone fa_hexa).
 # The hexa is ~4x the quad's mass with ~16 N of sideways force at level, so it pushes harder.
@@ -234,8 +241,10 @@ def shape_reference(cfg, gs, s0, seg, rng, R_h, p_tip_of, tip_body):
 # pulse: optional (t_start, t_end, force_xyz) external force on the drone, used
 # only by audit_checks.py to show that perturbing the future leaves past rotor
 # speeds unchanged.
-def simulate_trajectory(model, cfg_true, gs, rng, pulse=None):
-    plant = MujocoDronePlant(model, cfg_true, gs)
+def simulate_trajectory(model, cfg_true, gs, rng, pulse=None, plant=None):
+    plant = plant or MujocoDronePlant(model, cfg_true, gs)
+    if pulse is not None and plant.name != "mujoco":
+        raise NotImplementedError("pulse perturbations need the MuJoCo plant")
     S, h = gs.substeps, gs.timestep
     dt = h * S
     c_off = plant.c_off
@@ -293,7 +302,7 @@ def simulate_trajectory(model, cfg_true, gs, rng, pulse=None):
     n_sub = T_frames * S
     log_thrust = np.zeros((n_sub, M))
     log_Fc, log_tc, log_Fa = np.zeros((n_sub, 3)), np.zeros((n_sub, 3)), np.zeros((n_sub, 3))
-    log_pad = np.zeros((n_sub, len(plant.pad_gids), 3))
+    log_pad = np.zeros((n_sub, plant.n_pad, 3))
     frames = dict(pos=[], quat=[], rotor_speed_cmd=[], wind=[], phase=[])
 
     for j in range(n_sub):
@@ -351,7 +360,10 @@ def simulate_trajectory(model, cfg_true, gs, rng, pulse=None):
                         scenario=kind, wind_mean=w_mean.tolist(), excitation=ex_sig,
                         wall_tilt_deg=math.degrees(beta), yaw_offset_deg=math.degrees(yo),
                         fully_actuated=cfg_true.fully_actuated, attitude_targets="roll" in s0,
-                        aero_label_source=plant.qfrc_fluid, gen_settings=dataclasses.asdict(gs), **ctrl.gains)
+                        aero_label_source=plant.aero_label_source, sim_backend=plant.name,
+                        gen_settings=dataclasses.asdict(gs), **ctrl.gains)
+    if hasattr(plant, "contact_check"):
+        traj["meta"]["contact_check"] = plant.contact_check()
     return traj
 
 
@@ -388,21 +400,28 @@ def verify_trajectory(traj, cfg):
 # Driver
 # ======================================================================
 
-def generate(out, n, start=0, seed=0, cfg=None, gs=None, verify=False, verbose=True):
+# backend "isaac" needs Isaac Sim already running (run isaac_drone_backend.py).
+def generate(out, n, start=0, seed=0, cfg=None, gs=None, verify=False, verbose=True, backend="mujoco"):
     cfg, gs = cfg or DroneConfig(), gs or GenSettings()
     model = mujoco.MjModel.from_xml_string(build_xml(cfg, gs))
     cfg_true = true_config_from_model(model, cfg, gs)
+    if backend == "isaac":
+        from isaac_drone_backend import IsaacDronePlant
+        isaac_plant = IsaacDronePlant(model, cfg_true, gs)
+        make_plant = lambda: isaac_plant                       # one scene, reset per trajectory
+    else:
+        make_plant = lambda: MujocoDronePlant(model, cfg_true, gs)
     os.makedirs(out, exist_ok=True)
     with open(os.path.join(out, "drone_config.json"), "w") as f:
         json.dump(cfg_true.to_dict(), f, indent=2)
 
     crashes = 0
     for i in range(start, start + n):
-        attempt = 0
+        attempt, t0 = 0, time.time()
         while True:
             rng = np.random.default_rng([seed, i, attempt])
             try:
-                traj = simulate_trajectory(model, cfg_true, gs, rng)
+                traj = simulate_trajectory(model, cfg_true, gs, rng, plant=make_plant())
                 break
             except Crash as e:
                 crashes += 1
@@ -411,7 +430,10 @@ def generate(out, n, start=0, seed=0, cfg=None, gs=None, verify=False, verbose=T
                     print(f"  traj {i} attempt {attempt}: discarded ({e})")
         torch.save(traj, os.path.join(out, f"{i}.pt"))
         if verbose:
-            msg = f"traj {i}: {traj['meta']['scenario']:10s} T={traj['pos'].shape[0]}"
+            msg = f"traj {i}: {traj['meta']['scenario']:10s} T={traj['pos'].shape[0]}  {time.time() - t0:.1f}s"
+            if verify and "contact_check" in traj["meta"]:
+                cc = traj["meta"]["contact_check"]
+                msg += f"  contact-vs-momentum rms={cc['contact_rms_N']:.3g}N max={cc['contact_max_N']:.3g}N"
             if verify:
                 v = verify_trajectory(traj, cfg_true)
                 msg += "  " + "  ".join(f"{k}={v[k]:.4g}" if isinstance(v[k], float) else f"{k}={v[k]}"
@@ -445,7 +467,7 @@ def replay(path, speed=1.0):
             time.sleep(cfg.dt / speed)
 
 
-if __name__ == "__main__":
+def main(argv=None, backend="mujoco"):
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="data/mj_drone")
     ap.add_argument("--n", type=int, default=300)
@@ -457,13 +479,22 @@ if __name__ == "__main__":
     ap.add_argument("--wind-max", type=float, default=None, help="mean wind, m/s (default: GenSettings.wind_max)")
     ap.add_argument("--gust-std", type=float, default=None, help="gust std, m/s (default: GenSettings.gust_std)")
     ap.add_argument("--drone", default="quad", choices=sorted(PRESETS), help="drone preset (drone_config.PRESETS)")
-    a = ap.parse_args()
+    ap.add_argument("--timestep", type=float, default=None,
+                    help="physics step, s (default: GenSettings.timestep); substeps follow so frames stay 0.01 s")
+    a = ap.parse_args(argv)
     if a.replay:
         replay(a.replay, a.speed)
-    else:
-        gs = dataclasses.replace(GenSettings(), **PRESET_GEN_SETTINGS[a.drone])
-        if a.wind_max is not None:
-            gs = dataclasses.replace(gs, wind_max=a.wind_max)
-        if a.gust_std is not None:
-            gs = dataclasses.replace(gs, gust_std=a.gust_std)
-        generate(a.out, a.n, a.start, a.seed, cfg=PRESETS[a.drone](), gs=gs, verify=a.verify)
+        return
+    gs = dataclasses.replace(GenSettings(), **PRESET_GEN_SETTINGS[a.drone])
+    if a.wind_max is not None:
+        gs = dataclasses.replace(gs, wind_max=a.wind_max)
+    if a.gust_std is not None:
+        gs = dataclasses.replace(gs, gust_std=a.gust_std)
+    if a.timestep is not None:
+        S = round(gs.timestep * gs.substeps / a.timestep)
+        gs = dataclasses.replace(gs, timestep=gs.timestep * gs.substeps / S, substeps=S, ctrl_every=S)
+    generate(a.out, a.n, a.start, a.seed, cfg=PRESETS[a.drone](), gs=gs, verify=a.verify, backend=backend)
+
+
+if __name__ == "__main__":
+    main()

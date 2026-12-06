@@ -63,7 +63,10 @@ RUN (inside the Isaac Lab env: source ~/ws/IsaacLab/env_isaaclab/bin/activate)
 """
 
 import math
+<<<<<<< HEAD
 import os
+=======
+>>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
 import sys
 
 import numpy as np
@@ -89,7 +92,11 @@ class IsaacDronePlant:
     MAX_CONTACTS = 64
     WALL_RAYS = (10, math.radians(45.0))   # AM-Bench's _NUM_WALL_RAYS, _WALL_RAY_HALF_ANGLE
 
+<<<<<<< HEAD
     def __init__(self, model, cfg_true, gs, asset_path=None):
+=======
+    def __init__(self, model, cfg_true, gs, asset_path="/tmp/isaac_drone.usda"):
+>>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         import carb
         import mujoco
         import torch
@@ -136,7 +143,10 @@ class IsaacDronePlant:
         carb.settings.get_settings().set_bool("/physics/disableContactProcessing", False)
         stage = sim_utils.get_current_stage()
 
+<<<<<<< HEAD
         asset_path = asset_path or f"/tmp/isaac_drone_{os.getpid()}.usda"     # one file per process
+=======
+>>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         write_drone_usd(cfg_true, gs.mu, asset_path)
         UsdGeom.Xform.Define(stage, "/World")
         drone = stage.DefinePrim("/World/Drone", "Xform")
@@ -386,9 +396,15 @@ class IsaacDronePlant:
         # Contact force = what is left of the COM momentum change.
         F_resid = cfg.mass * (self.v_com - v_before) / self.h - F - cfg.mass * np.array([0, 0, -cfg.gravity])
         Fc, tc, pad = self._contact(F_resid)
+<<<<<<< HEAD
 
         self.act += self.h * (self.ctrl - self.act) / self.gs.motor_tau     # motor lag (MuJoCo's Euler filter)
         self._check_crash(t)                                                # after the step is complete
+=======
+        self._check_crash(t)
+
+        self.act += self.h * (self.ctrl - self.act) / self.gs.motor_tau     # motor lag (MuJoCo's Euler filter)
+>>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         return thrust, F_aero, Fc, tc, pad
 
     # ---- the calls the generator makes ----
@@ -426,6 +442,10 @@ class IsaacDronePlant:
 
 
 if __name__ == "__main__":
+<<<<<<< HEAD
+=======
+    import os
+>>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
     import traceback
     app = launch_app()
     code = 0

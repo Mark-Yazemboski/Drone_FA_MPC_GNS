@@ -479,27 +479,13 @@ def main(argv=None, backend="mujoco"):
     ap.add_argument("--wind-max", type=float, default=None, help="mean wind, m/s (default: GenSettings.wind_max)")
     ap.add_argument("--gust-std", type=float, default=None, help="gust std, m/s (default: GenSettings.gust_std)")
     ap.add_argument("--drone", default="quad", choices=sorted(PRESETS), help="drone preset (drone_config.PRESETS)")
-    ap.add_argument("--timestep", type=float, default=None, help="physics step, s (default: GenSettings.timestep)")
-    ap.add_argument("--dt", type=float, default=None,
-                    help="recorded frame step, s (default: timestep * substeps = 0.01); the controller runs once per frame")
-    a = ap.parse_args(argv)
+    a = ap.parse_args()
     if a.replay:
         replay(a.replay, a.speed)
-        return
-    gs = dataclasses.replace(GenSettings(), **PRESET_GEN_SETTINGS[a.drone])
-    if a.wind_max is not None:
-        gs = dataclasses.replace(gs, wind_max=a.wind_max)
-    if a.gust_std is not None:
-        gs = dataclasses.replace(gs, gust_std=a.gust_std)
-    # Frame step and physics step: substeps (and the controller's period) = dt / timestep
-    timestep = a.timestep or gs.timestep
-    dt = a.dt or gs.timestep * gs.substeps
-    S = round(dt / timestep)
-    if S < 1 or abs(S * timestep - dt) > 1e-9:
-        raise SystemExit(f"--dt {dt} has to be a whole number of physics steps ({timestep} s)")
-    gs = dataclasses.replace(gs, timestep=timestep, substeps=S, ctrl_every=S)
-    generate(a.out, a.n, a.start, a.seed, cfg=PRESETS[a.drone](), gs=gs, verify=a.verify, backend=backend)
-
-
-if __name__ == "__main__":
-    main()
+    else:
+        gs = dataclasses.replace(GenSettings(), **PRESET_GEN_SETTINGS[a.drone])
+        if a.wind_max is not None:
+            gs = dataclasses.replace(gs, wind_max=a.wind_max)
+        if a.gust_std is not None:
+            gs = dataclasses.replace(gs, gust_std=a.gust_std)
+        generate(a.out, a.n, a.start, a.seed, cfg=PRESETS[a.drone](), gs=gs, verify=a.verify)

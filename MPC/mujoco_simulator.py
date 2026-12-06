@@ -53,6 +53,8 @@ class MujocoDroneSim:
         self.rotor_drag_coeff = rotor_drag_coeff
         self.wall_solref = wall_solref
         self.pad_solref = pad_solref
+        #Each rotor's thrust limit (N): the config's (FA hexa: 23 N), or the actuators' 100 N
+        self.max_thrust = float(self.cfg.rotor_thrust_max or 100.0)
 
         #Environment, fixed for the whole run
         self.wall_normal_vector = np.asarray(wall_normal_vector, dtype=float)
@@ -92,9 +94,8 @@ class MujocoDroneSim:
 
 
     def build_xml(self):
-        #Writes the MuJoCo model: drone body (core, arms, props, rod, pad spheres), one thrust
-        #actuator per rotor with motor lag, and a wall. Masses and shapes come from the drone config, the same
-        #way the training-data simulator builds them.
+        #Writes the MuJoCo model: drone body (core, arms, props, rod, pad spheres), one thrust actuator per rotor with
+        #motor lag, and a wall. Masses and shapes come from the drone config, as in the training-data simulator.
         cfg = self.cfg
         tip = np.asarray(cfg.rod_tip, dtype=float)
         base = np.asarray(cfg.rod_base, dtype=float)
@@ -105,8 +106,8 @@ class MujocoDroneSim:
         rotors_xml = ""
         for i, (position, axis) in enumerate(zip(cfg.rotor_pos, cfg.rotor_axis)):
             rotors_xml += f"""
-      <geom name="arm{i}" type="capsule" fromto="0 0 0 {vec_to_str(position)}" size="0.008" mass="{cfg.arm_mass}" rgba=".3 .3 .3 1"/>
-      <geom name="prop{i}" type="cylinder" pos="{vec_to_str(position)}" zaxis="{vec_to_str(axis)}" size="{cfg.prop_radius} 0.005" mass="{cfg.prop_mass}" rgba=".2 .5 .9 .5"/>
+      <geom name="arm{i}" type="capsule" fromto="0 0 0 {vec_to_str(position)}" size="0.008" mass="{cfg.arm_mass:.6g}" rgba=".3 .3 .3 1"/>
+      <geom name="prop{i}" type="cylinder" pos="{vec_to_str(position)}" zaxis="{vec_to_str(axis)}" size="{cfg.prop_radius:.6g} 0.005" mass="{cfg.prop_mass:.6g}" rgba=".2 .5 .9 .5"/>
       <site name="rotor{i}" pos="{vec_to_str(position)}" zaxis="{vec_to_str(axis)}"/>"""
 
         #One small collision sphere per pad node
@@ -123,7 +124,7 @@ class MujocoDroneSim:
             actuators_xml += f"""
     <general name="motor{i}" site="rotor{i}" gear="0 0 1 0 0 {-spin * cfg.k_m / cfg.k_f:.6g}"
              dyntype="filter" dynprm="{self.motor_tau}" gainprm="1" biastype="none"
-             ctrllimited="true" ctrlrange="0 100"/>"""
+             ctrllimited="true" ctrlrange="0 {self.max_thrust:.6g}"/>"""
 
         return f"""
 <mujoco model="aerial_manipulator">
@@ -139,8 +140,8 @@ class MujocoDroneSim:
     </body>
     <body name="drone" pos="0 0 1">
       <freejoint/>
-      <geom name="core" type="box" pos="{vec_to_str(cfg.core_pos)}" size="{vec_to_str(cfg.core_half_size)}" mass="{cfg.core_mass}" fluidshape="ellipsoid" rgba=".1 .1 .1 1"/>{rotors_xml}
-      <geom name="rod" type="capsule" fromto="{vec_to_str(base)} {vec_to_str(tip - 0.012 * rod_axis)}" size="0.006" mass="{cfg.rod_mass}"
+      <geom name="core" type="box" pos="{vec_to_str(cfg.core_pos)}" size="{vec_to_str(cfg.core_half_size)}" mass="{cfg.core_mass:.6g}" fluidshape="ellipsoid" rgba=".1 .1 .1 1"/>{rotors_xml}
+      <geom name="rod" type="capsule" fromto="{vec_to_str(base)} {vec_to_str(tip - 0.012 * rod_axis)}" size="0.006" mass="{cfg.rod_mass:.6g}"
             fluidshape="ellipsoid" rgba=".6 .6 .6 1"/>
       <geom name="sensor" type="cylinder" pos="{vec_to_str(base + 0.02 * rod_axis)}" zaxis="{vec_to_str(rod_axis)}"
             size="0.015 0.012" mass="0.05" rgba=".9 .7 .1 1"/>
@@ -259,17 +260,27 @@ class MujocoDroneSim:
         return self.get_state()
 
 
-    def step(self, rotor_speeds, duration):
-        #Holds the commanded rotor speeds for `duration` seconds of sim time and returns the new state.
-        #duration should be a multiple of 0.01 s (for example, one MPC step).
-
-        #Rotor speed command -> thrust command, inside the rotors' thrust limit (the actuator range if the config has none)
-        thrust_command = self.cfg.k_f * np.asarray(rotor_speeds, dtype=float) ** 2
-        self.data.ctrl[:] = np.clip(thrust_command, 0.0, self.cfg.rotor_thrust_max or 100.0)
+    def step(self, command, duration, inner_loop=None):
+        #Holds the command for `duration` seconds of sim time and returns the new state.
+        #duration should be a multiple of the model's step (for example, one MPC step).
+        #inner_loop=None: command is the rotor speeds (rad/s), held for the whole step.
+        #Otherwise command is the inner loop's (thrust and body rates, see inner_loop.py), and every inner_loop.config.loop_dt
+        #the loop turns it and the measured body rates into rotor thrust commands, like a flight controller would.
+        if inner_loop is None:
+            #Rotor speed command -> thrust command, inside the actuator range
+            thrust_command = self.cfg.k_f * np.asarray(command, dtype=float) ** 2
+            self.data.ctrl[:] = np.clip(thrust_command, 0.0, self.max_thrust)
+        else:
+            loop_substeps = max(round(inner_loop.config.loop_dt / self.physics_dt), 1)
 
         num_substeps = round(duration / self.physics_dt)
         contact_force_sum = np.zeros(3)
-        for _ in range(num_substeps):
+        rotor_thrust_sum = np.zeros(len(self.cfg.rotor_pos))
+        for substep in range(num_substeps):
+
+            #Inner loop: MuJoCo's free-joint angular velocity is already in the body frame (the gyro)
+            if inner_loop is not None and substep % loop_substeps == 0:
+                self.data.ctrl[:] = np.clip(inner_loop(command, self.data.qvel[3:6]), 0.0, self.max_thrust)
 
             #One physics substep with rotor drag
             self.apply_rotor_drag()
@@ -285,6 +296,7 @@ class MujocoDroneSim:
                     print("WARNING:", self.crash_message)
             else:
                 contact_force_sum += contact_force
+            rotor_thrust_sum += self.data.act
 
 
             #Every 0.01 s, record the pose for the finite-difference state
@@ -297,7 +309,16 @@ class MujocoDroneSim:
         #Contact force averaged over the whole step, like the GNN's training labels (a single substep catches
         #the pad mid-hop while it slides, reading 0 or a spike)
         self.contact_force = contact_force_sum / max(num_substeps, 1)
+        #Each rotor's thrust (after the motor lag) averaged over the step, what the motors actually ran at
+        #(on hardware: the ESCs' rpm telemetry)
+        self.mean_rotor_thrust = rotor_thrust_sum / max(num_substeps, 1)
         return self.get_state()
+
+
+    @property
+    def rotor_thrust(self):
+        #Each rotor's thrust right now (after the motor lag), N; the same property on every simulator
+        return np.maximum(self.data.act, 0.0)
 
 
     def get_state(self):

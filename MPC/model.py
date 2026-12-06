@@ -1,7 +1,8 @@
 #This file will act as a wrapper for the drone dynamics model. This will act
 #as an interface between the model and the MPC controller.
 #
-#Every function works on a BATCH of states: state_vector (B, 19), rotor_speeds (B, M), M = number of rotors.
+#Every function works on a BATCH of states: state_vector (B, 19), rotor_speeds (B, M), M = number of rotors
+#(4 on the quad, 6 on the FA hexa). The outputs are 13 + M numbers (see outputs()).
 #That lets the MPC linearize every step of the horizon in one call (linearize_horizon),
 #instead of one step at a time. For a single state, use a batch of 1 (state.unsqueeze(0)).
 
@@ -12,6 +13,7 @@ from train_drone_gns import load_checkpoint
 import torch
 import numpy as np
 from utilities import so3_log, so3_exp, quat_to_rot_matrix, rot_matrix_to_quat
+from inner_loop import allocation_matrix
 
 
 #Matrix times vector for a batch: M (B, 3, 3), v (B, 3) -> (B, 3)
@@ -22,6 +24,43 @@ def matvec(M, v):
 #Drone dynamics wrapper class for MPC controller.
 #This will take in a trained drone dynamics model and provide an
 #interface for the MPC controller to interact with it.
+def skew(v):
+    #(..., 3) -> (..., 3, 3) cross-product matrices: skew(a) @ b = a x b
+    zero = torch.zeros_like(v[..., 0])
+    return torch.stack([zero, -v[..., 2], v[..., 1],
+                        v[..., 2], zero, -v[..., 0],
+                        -v[..., 1], v[..., 0], zero], dim=-1).reshape(v.shape[:-1] + (3, 3))
+
+
+def so3_left_jacobian(a):
+    #Left Jacobian of SO(3): exp(a + da) = exp(J_l(a) da) exp(a) to first order
+    #J_l = I + (1 - cos t)/t^2 [a]x + (t - sin t)/t^3 [a]x^2, with series below t = 0.1 (float32 cancellation)
+    t = a.norm(dim=-1)[..., None, None]
+    small = t < 0.1
+    t_safe = torch.where(small, torch.ones_like(t), t)
+    first = torch.where(small, 0.5 - t ** 2 / 24 + t ** 4 / 720, (1 - torch.cos(t_safe)) / t_safe ** 2)
+    second = torch.where(small, 1 / 6 - t ** 2 / 120 + t ** 4 / 5040, (t_safe - torch.sin(t_safe)) / t_safe ** 3)
+    K = skew(a)
+    return torch.eye(3, device=a.device, dtype=a.dtype) + first * K + second * (K @ K)
+
+
+def matches_reference(label, result, reference):
+    #Checks a faster version (compiled, CUDA graph) against the normal one: the largest difference, relative to each
+    #tensor's size. Each tensor's size is floored at 1e-3 of the largest one, so a tensor that is all zeros (D in free
+    #flight, where nothing depends on the inputs through the contact force) is judged against the others, not against
+    #its own round-off. Float reordering gives ~1e-5; anything over 1e-3 means the faster version is wrong.
+    sizes = [b.abs().max().item() for b in reference]
+    floor = 1e-3 * max(sizes)
+    errors = [(a - b).abs().max().item() / max(size, floor) for a, b, size in zip(result, reference, sizes)]
+    error = max(errors)
+    if error > 1e-3:
+        print(f"{label} differs from the normal version ({error:.1e}; per output: "
+              + ", ".join(f"{e:.1e}" for e in errors) + ") - turning it off")
+        return False
+    print(f"{label} matches the normal version (max relative difference {error:.1e})")
+    return True
+
+
 class Drone_Dynamics:
 
     # Initialize the drone dynamics model with the given model path.
@@ -55,12 +94,21 @@ class Drone_Dynamics:
         self.rod_base_location = torch.tensor(self.cfg.rod_base,   dtype=torch.float32, device=self.device)
         self.rotor_locations   = torch.tensor(np.asarray(self.cfg.rotor_pos) - self.cfg.com_offset, dtype=torch.float32, device=self.device)
         self.spin_dirs   = np.asarray(self.cfg.spin_dir, float)
-        self.rotor_axes  = np.asarray(self.cfg.rotor_axis, float) / np.linalg.norm(self.cfg.rotor_axis, axis=1, keepdims=True)
         self.num_rotors  = len(self.cfg.rotor_pos)
         self.output_size = 13 + self.num_rotors                  #see outputs()
+        #Rotor thrusts -> body wrench [force, torque about the COM] (6, M), as in the inner loop. planar: every rotor
+        #pushes along the same axis (the quad), so the commands are [T, p, q, r]; otherwise [Fx, Fy, Fz, p, q, r]
+        self.allocation = allocation_matrix(self.cfg)
+        axes = self.allocation[0:3].T
+        self.planar = bool(np.allclose(axes, axes[0]))
+        self.command_size = 4 if self.planar else 6
         self.motor_kf = float(self.model.params.k_f)
         self.motor_km = float(self.model.params.k_m)        
         self.friction_mu = float(torch.exp(checkpoint["phys"]["log_mu"]))     #learned friction coefficient
+        #Scales the model's friction (the contact forces along the wall); 1 = as learned. Set by the run file (a fixed
+        #margin, or the friction estimator's latest value) through set_friction_scale. A tensor, so the CUDA graphs
+        #and compiled steps read its current value on every replay instead of keeping the one they were recorded with.
+        self.friction_scale = torch.ones((), device=self.device)
 
         #Computes the pad offset and rod unit vector in the body frame.
         self.pad_offset = self.tip_location - self.com_location
@@ -68,41 +116,114 @@ class Drone_Dynamics:
 
         self.u_hover = self.calculate_hover_inputs()
 
+        #CUDA graphs (enable_cuda_graphs): which are on, and the recorded graphs (one per horizon length)
+        self._graph_names = set()
+        self._graphs = {}
+        self._packed_shapes = {}
+
+        #Thrust + body rate commands (set by the run file): the inner loop the commands go through (inner_loop.py)
+        #and the motor lag's (end, average) factors over one MPC step (MPC_controller.motor_lag_factors)
+        self.inner_loop = None
+        self.motor_lag = None
+        self._gpu_rates_step = None
+
+        #Analytic derivatives for everything outside the networks (horizon_jacobians_analytic), checked against full
+        #autograd on their first call and turned off if they differ
+        self.analytic_jacobians = True
+        self._analytic_checked = False
+
         #Body-frame inertia and its inverse (the world-frame inverse is R I^-1 R^T, so no solve is needed)
         self.I_body = self.model.J_body * self.mass
         self.I_body_inv = torch.linalg.inv(self.I_body)
 
 
-    def wrench_matrix(self):
-        #Rotor thrusts (M,) -> body-frame wrench about the COM [Fx, Fy, Fz, Mx, My, Mz] (6, M):
-        #each thrust acts along its rotor's axis at its hub, plus the yaw reaction -spin k_m/k_f along that axis
-        rotor_locations = self.rotor_locations.cpu().numpy()
-        moments = np.cross(rotor_locations, self.rotor_axes) \
-            - (self.spin_dirs * self.motor_km / self.motor_kf)[:, None] * self.rotor_axes
-        return np.vstack([self.rotor_axes.T, moments.T])
+    def enable_cuda_graphs(self, compile_step=True):
+        #Runs the MPC's whole model work for one update (rollout_linearize_rates_packed) as a CUDA graph (GPU only). On
+        #the GPU each of the thousands of small operations costs ~20 us to launch from Python, far more than its GPU
+        #work. A CUDA graph records every kernel once (on the first call for a horizon length) and then replays them all
+        #as a single launch, with the new inputs copied into the recorded ones. The first call is checked against the
+        #normal version, and the graph is turned off if recording fails or the results differ.
+        #compile_step=True: the rollout step is compiled for the GPU first (torch.compile: fewer, fused kernels per step),
+        #and the compiled steps are what gets recorded. If that fails, the plain version is recorded instead.
+        if self.device.type != "cuda":
+            print("CUDA graphs need the GPU - running normally")
+            return
+        self._graph_names = {"rollout_linearize_rates"}
+        if compile_step:
+            self._gpu_rates_step = torch.compile(self.rates_rollout_step, dynamic=False)
+            self._graph_names.add("rollout_linearize_rates_compiled")
 
-    def mixer_rows(self):
-        #Wrench axes the rotors can change: a quad's rotors all point up, so its Fx and Fy rows are zero and drop out
-        wrench = self.wrench_matrix()
-        return np.flatnonzero(np.abs(wrench).max(axis=1) > 1e-9)
+    def run_graphed(self, name, function, tensors, constants, reference_function=None):
+        #function(*tensors, *constants) through its CUDA graph; None if that graph is off (the caller runs it normally).
+        #The first call checks it against reference_function (default: function itself, run normally).
+        if name not in self._graph_names:
+            return None
+        key = (name, getattr(function, "__name__", ""), constants) + tuple(tuple(t.shape) for t in tensors)
+        if key in self._graphs:
+            return self.replay_graph(key, tensors)
+
+        #First call for this shape: run it normally, record it, and check the replay against the normal result.
+        #Recording needs a few warm-up runs on a side stream first (they also fill the model's edge cache, and
+        #compile a compiled function).
+        reference = (reference_function or function)(*tensors, *constants)
+        try:
+            static_inputs = [t.clone() for t in tensors]
+            stream = torch.cuda.Stream()
+            stream.wait_stream(torch.cuda.current_stream())
+            with torch.cuda.stream(stream):
+                for _ in range(3):
+                    function(*static_inputs, *constants)
+            torch.cuda.current_stream().wait_stream(stream)
+            graph = torch.cuda.CUDAGraph()
+            with torch.cuda.graph(graph):
+                static_outputs = function(*static_inputs, *constants)
+            self._graphs[key] = (graph, static_inputs, static_outputs)
+            replayed = self.replay_graph(key, tensors)
+        except Exception as error:
+            print(f"recording the {name} CUDA graph failed ({type(error).__name__}: {str(error).splitlines()[0]}) "
+                  "- running it normally")
+            self._graph_names.discard(name)
+            return reference
+        if not matches_reference(f"{name} CUDA graph", replayed, reference):
+            self._graph_names.discard(name)
+        return reference
+
+    def replay_graph(self, key, tensors):
+        #Copies the new inputs into the recorded ones, replays, and copies the outputs out (the next replay
+        #overwrites them)
+        graph, static_inputs, static_outputs = self._graphs[key]
+        for static, new in zip(static_inputs, tensors):
+            static.copy_(new)
+        graph.replay()
+        return tuple(t.clone() for t in static_outputs)
 
     def thrust_mixer(self):
-        #Rotor thrusts -> the wrench axes they can change, about the COM, body frame:
-        #quad (4, 4) [total thrust, roll moment, pitch moment, yaw moment]; hexa (6, 6) [Fx, Fy, Fz, Mx, My, Mz]
-        return self.wrench_matrix()[self.mixer_rows()]
+        #Planar rotors only (the quad): rotor thrusts (4,) -> [total thrust, roll moment, pitch moment, yaw moment] about
+        #the COM, body frame
+        rotor_xs = self.rotor_locations[:, 0].cpu().numpy()
+        rotor_ys = self.rotor_locations[:, 1].cpu().numpy()
+        return np.vstack([np.ones(4), rotor_ys, -rotor_xs, -self.spin_dirs * self.motor_km / self.motor_kf])
 
     def calculate_hover_inputs(self):
 
-        #Solves for the individual rotor thrusts required to achieve hover (level, no wind).
-        hover_wrench = np.array([0.0, 0.0, self.mass * self.cfg.gravity, 0.0, 0.0, 0.0])[self.mixer_rows()]
-        mixer = self.thrust_mixer()
-        if mixer.shape[0] == mixer.shape[1]:
-            T = np.linalg.solve(mixer, hover_wrench)
+        #Solves for the individual rotor thrusts required to achieve hover (level, no wind). Tilted rotors: the whole
+        #6-D wrench (weight up, no sideways force, no torque), least effort if there are more rotors than wrench axes
+        if self.planar:
+            T = np.linalg.solve(self.thrust_mixer(), [self.mass * self.cfg.gravity, 0.0, 0.0, 0.0])
         else:
-            T = np.linalg.lstsq(mixer, hover_wrench, rcond=None)[0]       #more rotors than wrench axes: least effort
+            hover_wrench = np.array([0.0, 0.0, self.mass * self.cfg.gravity, 0.0, 0.0, 0.0])
+            T = np.linalg.lstsq(self.allocation, hover_wrench, rcond=None)[0]
 
         #Converts the thrusts to rotor speeds using the motor's thrust coefficient.
         return torch.tensor(np.sqrt(T / self.motor_kf), dtype=torch.float32, device=self.device)
+
+    def hover_command(self, hover_speeds):
+        #The inner loop's command at hover: [T, 0, 0, 0] (quad), or the body force vector and zero rates (FA).
+        #hover_speeds: calculate_hover_inputs as numpy (float32; the quad's sum stays in float32, as before)
+        if self.planar:
+            return np.array([self.cfg.k_f * np.sum(hover_speeds ** 2), 0.0, 0.0, 0.0])
+        thrusts = self.cfg.k_f * np.asarray(hover_speeds, dtype=float) ** 2
+        return np.concatenate([self.allocation[0:3] @ thrusts, np.zeros(3)])
 
     #---------------------------------- Calculate Forces ----------------------------------------
 
@@ -139,6 +260,10 @@ class Drone_Dynamics:
 
         return a_nc, alpha_nc
 
+    def set_friction_scale(self, value):
+        #In place, so the recorded CUDA graphs see it
+        self.friction_scale.fill_(float(value))
+
     def predict_contact_force(self, state_vector, rotor_speeds):
         #Contact force the model predicts over the next step for ONE state (no gradients):
         #normal force (N, scalar) and friction (N, world-frame vector in the wall plane)
@@ -165,6 +290,7 @@ class Drone_Dynamics:
 
         #Call the model to compute contact forces based on the normalized non-contact accelerations.
         contact = self.model.contact_forces(com_h, R_h, non_contact_accel_dt_normed, non_contact_alpha_dt_normed, wall_normal_vector, wall_center_point)
+        node_offsets = contact["r"]                                                          # (B, N, 3) from the COM
 
         #Optional contact cutoff: scales the whole pad's contact force by a sharp gate on the CLOSEST pad
         #node's gap to the wall (~1 in contact, 0 once that gap passes contact_cutoff_gap). It uses the closest
@@ -189,12 +315,21 @@ class Drone_Dynamics:
         F_contact = self.model.to_newtons(contact["F"])                                     # (B, 3)
         tau_contact = self.model.to_newtons(contact["tau"])                                 # (B, 3)
 
+        #Friction scale: every node's friction scaled by friction_scale, and the net wrench with it. The friction as
+        #learned (scale 1) is kept too: it's how the wrench changes per unit of scale (what the friction estimator uses).
+        friction_learned = F_friction
+        extra = (self.friction_scale - 1.0) * F_friction
+        F_friction = F_friction + extra
+        F_contact = F_contact + extra.sum(1)
+        tau_contact = tau_contact + torch.cross(node_offsets, extra, dim=-1).sum(1)
+
         #Compute the normal component of the net contact force about the COM.
         F_Normal_total = F_contact @ n                                                      # (B,)
 
         #Return the computed contact forces and wrenches along with the gate values, and the per-node normal and friction forces.
         return dict(F_Normal_total=F_Normal_total, F_friction=F_friction, F_normal=F_normal,
-                    F_contact=F_contact, tau_contact=tau_contact, gate=contact["gate"][..., 0])
+                    F_contact=F_contact, tau_contact=tau_contact, gate=contact["gate"][..., 0],
+                    friction_learned=friction_learned, node_offsets=node_offsets)
 
     def rigid_body_integrator_euler(self, F_total, tau_total, state_vector, R_cur):
         #Takes in the total force and torque acting on the rigid body, the current state vector,
@@ -233,8 +368,17 @@ class Drone_Dynamics:
     def propagate_state(self, state_vector, rotor_speeds):
         #Propagates a batch of drone states one model time step.
         #state_vector (B, 19): [COM_position, COM_velocity, Quaternion, Angular_velocity, Previous_velocity, Previous_angular_velocity]
-        #rotor_speeds (B, M)
+        #rotor_speeds (B, 4)
         #Returns the new state vectors (B, 19), the new rotation matrices (B, 3, 3), and force info.
+        F_total, tau_total, R_curr, info = self.forces_and_torques(state_vector, rotor_speeds)
+
+        #sends all of the total forces and moments to the rigid body integrator
+        new_state_vector, R_new = self.rigid_body_integrator_euler(F_total, tau_total, state_vector, R_curr)
+        return new_state_vector, R_new, info
+
+    def forces_and_torques(self, state_vector, rotor_speeds):
+        #Everything in one model step before the integrator: the total force and torque on the drone (B, 3) each,
+        #world frame, the current rotation matrices (B, 3, 3), and force info
         B = state_vector.shape[0]
 
         #Extract the current COM position, velocity, quaternion, angular velocity, and previous velocities from the state vector.
@@ -298,18 +442,14 @@ class Drone_Dynamics:
         #Sum all moments to get the total moment acting on the drone
         tau_total = tau_thr_N + tau_aero_N + contact["tau_contact"]
 
-        #sends all of the total forces and moments to the rigid body integrator
-        new_state_vector, R_new = self.rigid_body_integrator_euler(F_total, tau_total, state_vector, R_curr)
-
-
         #Collect contact and force information for output.
         info = dict(F_n=contact["F_Normal_total"],          # keep the gradient
             gate=contact["gate"].detach(),
             F_contact=contact["F_contact"].detach(),
-            F_thrust=F_thr_N.detach(), F_aero=F_aero_N.detach())
+            F_thrust=F_thr_N.detach(), F_aero=F_aero_N.detach(),
+            friction_learned=contact["friction_learned"].detach(), node_offsets=contact["node_offsets"].detach())
 
-
-        return new_state_vector, R_new, info
+        return F_total, tau_total, R_curr, info
 
     def propagate_multi(self, state_vector, rotor_speeds, M):
         #Runs the model M times with the same input (zero-order hold over one MPC step)
@@ -399,33 +539,134 @@ class Drone_Dynamics:
                           x[:, 10:13] - x_nom[:, 10:13], x[:, 13:16] - x_nom[:, 13:16], x[:, 16:19] - x_nom[:, 16:19]], dim=-1)
 
 
-    def rollout(self, state_vector, input_sequence, MPC_dt_multiple):
-        #Nominal trajectory over the horizon (no gradients). This part is sequential, since each
-        #state depends on the one before it, but it's cheap (one forward pass per step).
-        #state_vector (19,), input_sequence (N, M) -> nominal states (N + 1, 19), starting with state_vector
+    def rollout_step(self, state, rotor_speeds, MPC_dt_multiple):
+        #One step of the nominal rollout: the next state (B, 19) and the outputs at this state (B, 13 + M)
+        next_state, _, info = self.propagate_multi(state, rotor_speeds, MPC_dt_multiple)
+        return next_state, self.outputs(state, info["F_n"])
+
+    def rollout(self, state_vector, input_sequence, MPC_dt_multiple, with_outputs=False):
+        #Nominal trajectory under a sequence of rotor speeds (no gradients): state_vector (19,), input_sequence (N, M)
+        #-> nominal states (N + 1, 19), starting with state_vector, and with with_outputs=True the outputs (N, 13+M) at the
+        #first N states
         with torch.no_grad():
-            nominal_states = [state_vector]
+            states, outputs = [state_vector], []
             for rotor_speeds in input_sequence:
-                next_state, _, _ = self.propagate_multi(nominal_states[-1].unsqueeze(0), rotor_speeds.unsqueeze(0), MPC_dt_multiple)
-                nominal_states.append(next_state[0])
-        return torch.stack(nominal_states)
+                next_state, output = self.rollout_step(states[-1].unsqueeze(0), rotor_speeds.unsqueeze(0), MPC_dt_multiple)
+                states.append(next_state[0])
+                outputs.append(output[0])
+        if with_outputs:
+            return torch.stack(states), torch.stack(outputs)
+        return torch.stack(states)
 
+    def rates_rollout_step(self, state, command, speed_squared, MPC_dt_multiple):
+        #One rollout step with thrust + body rate commands: the inner loop turns the command and the state's rates into
+        #rotor speed commands, the motors lag behind them, and the model steps with the lagged (effective) speeds.
+        #(B, 19), (B, 4 or 6) command, (B, M) squared rotor speeds now -> next state, outputs, effective speeds, rotor speed
+        #commands, squared speeds at the end of the step
+        rotor_commands = self.inner_loop.speed_commands(state, command)
+        end, average = self.motor_lag
+        effective = torch.sqrt((1.0 - average) * rotor_commands ** 2 + average * speed_squared)
+        next_speed_squared = (1.0 - end) * rotor_commands ** 2 + end * speed_squared
+        next_state, output = self.rollout_step(state, effective, MPC_dt_multiple)
+        return next_state, output, effective, rotor_commands, next_speed_squared
 
-    def linearize_horizon(self, nominal_states, input_sequence, MPC_dt_multiple):
+    def rollout_rates(self, state_vector, commands, speed_squared, MPC_dt_multiple, step=None):
+        #The nominal rollout with thrust + body rate commands (N, 4 or 6), from the motors' squared speeds now (M,).
+        #Returns the states (N+1, 19), outputs (N, 13+M), effective rotor speeds (N, M) and rotor speed commands (N, M)
+        step = step or self.rates_rollout_step
+        with torch.no_grad():
+            states, outputs, effective, rotor_commands = [state_vector], [], [], []
+            speed_squared = speed_squared.unsqueeze(0)
+            for command in commands:
+                next_state, output, speeds, rotor, speed_squared = step(states[-1].unsqueeze(0), command.unsqueeze(0),
+                                                                        speed_squared, MPC_dt_multiple)
+                states.append(next_state[0])
+                outputs.append(output[0])
+                effective.append(speeds[0])
+                rotor_commands.append(rotor[0])
+        return torch.stack(states), torch.stack(outputs), torch.stack(effective), torch.stack(rotor_commands)
+
+    def rollout_linearize_rates_packed(self, state_vector, commands, speed_squared, MPC_dt_multiple, compiled):
+        #rollout_rates, the Jacobians at its states and effective speeds (with the final outputs), and the inner loop's
+        #Jacobians at its states and commands, packed into one flat tensor (shapes in self._packed_shapes)
+        step = self._gpu_rates_step if compiled else None
+        states, outputs, effective, rotor_commands = self.rollout_rates(state_vector, commands, speed_squared,
+                                                                        MPC_dt_multiple, step=step)
+        A, B, C, D, _, jacobian_outputs = self.jacobian_function(MPC_dt_multiple)(states, effective, MPC_dt_multiple, True)
+        from_state, from_command = self.inner_loop.speed_command_jacobians(states[:-1], commands)
+        unclipped = self.inner_loop.unclipped_speed_commands(states[:-1], commands)
+        parts = (states, torch.cat([outputs, jacobian_outputs[-1:]]), A, B, C, D, effective, rotor_commands,
+                 from_state, from_command, unclipped)
+        self._packed_shapes[("rates", len(commands))] = [tuple(part.shape) for part in parts]
+        return (torch.cat([part.reshape(-1) for part in parts]),)
+
+    def rollout_and_linearize_rates(self, state_vector, commands, speed_squared, MPC_dt_multiple, while_waiting=None):
+        #Everything the MPC needs for one update with thrust + body rate commands, as numpy arrays: nominal states
+        #(N+1, 19), outputs (N+1, 13+M), A, B, C, D (linearized at the effective rotor speeds), effective speeds (N, M),
+        #rotor speed commands (N, M), the rotor commands' derivatives with respect to the error state (N, M, 18)
+        #and the command (N, M, 4 or 6), and the rotor commands before the rotor limits (N, M, what the MPC keeps in them).
+        #On the GPU as one CUDA graph (compiled step first, then the plain one), each checked on its first call;
+        #otherwise run normally. while_waiting: called after the graph is launched and before its results are copied,
+        #so CPU work (the friction estimator) runs while the GPU works.
+        arguments = (state_vector, commands, speed_squared)
+        if self.analytic_jacobians and MPC_dt_multiple == 1 and not self._analytic_checked:
+            states, _, effective, _ = self.rollout_rates(*arguments, MPC_dt_multiple)
+            self.check_analytic((states, effective, MPC_dt_multiple, True))
+        packed = None
+        for name, compiled in [("rollout_linearize_rates_compiled", True), ("rollout_linearize_rates", False)]:
+            if compiled and self._gpu_rates_step is None:
+                continue
+            if {"rollout_linearize_rates", name} <= self._graph_names:
+                packed = self.run_graphed(name, self.rollout_linearize_rates_packed, arguments,
+                                          (MPC_dt_multiple, compiled))
+                if packed is not None:
+                    break
+        if packed is None:
+            packed = self.rollout_linearize_rates_packed(*arguments, MPC_dt_multiple, False)
+        if while_waiting is not None:
+            while_waiting()
+        flat = packed[0].cpu().numpy()
+        shapes = self._packed_shapes[("rates", len(commands))]
+        sizes = [int(np.prod(shape)) for shape in shapes]
+        return [part.reshape(shape) for part, shape in zip(np.split(flat, np.cumsum(sizes)[:-1]), shapes)]
+
+    def check_analytic(self, arguments):
+        #Once: the analytic Jacobians against the full autograd version; turned off if they differ
+        self._analytic_checked = True
+        if not matches_reference("analytic Jacobians", self.horizon_jacobians_analytic(*arguments),
+                                 self.horizon_jacobians(*arguments)):
+            self.analytic_jacobians = False
+
+    def jacobian_function(self, MPC_dt_multiple):
+        #The analytic version only covers one model step per MPC step
+        if self.analytic_jacobians and MPC_dt_multiple == 1:
+            return self.horizon_jacobians_analytic
+        return self.horizon_jacobians
+
+    def linearize_horizon(self, nominal_states, input_sequence, MPC_dt_multiple, with_final_outputs=False):
+        #Linearizes the dynamics about every step of the horizon at once (for the analysis scripts; the MPC's own
+        #linearization is inside rollout_and_linearize_rates). The analytic version only covers one model step per MPC
+        #step; its first call is checked against the full autograd version, and it's turned off if they differ.
+        arguments = (nominal_states, input_sequence, MPC_dt_multiple, with_final_outputs)
+        if self.analytic_jacobians and MPC_dt_multiple == 1 and not self._analytic_checked:
+            self.check_analytic(arguments)
+        return self.jacobian_function(MPC_dt_multiple)(*arguments)
+
+    def horizon_jacobians(self, nominal_states, input_sequence, MPC_dt_multiple, with_final_outputs=False):
         #Linearizes the dynamics about EVERY step of the horizon at once.
-        #nominal_states (N, 19), input_sequence (N, M): the nominal state and input at each step
+        #nominal_states (N, 19), input_sequence (N, M): the nominal state and rotor speeds at each step
         #Returns A (N, 18, 18), B (N, 18, M), C (N, 13+M, 18), D (N, 13+M, M),
         #the nominal next states (N, 19), and the nominal outputs (N, 13+M).
+        #with_final_outputs=True: nominal_states also has the horizon's final state (N+1, 19). Its output rows come
+        #back as one more entry of C and of the nominal outputs (N+1), with no normal force (there's no input there),
+        #in the same batch.
+        if with_final_outputs:
+            input_sequence = torch.cat([input_sequence, input_sequence[-1:]])
         N = nominal_states.shape[0]
 
-        #Calculates the nominal next states and nominal outputs without any perturbations.
-        with torch.no_grad():
-            x_next_nom, R_next_nom, info_nom = self.propagate_multi(nominal_states, input_sequence, MPC_dt_multiple)
-            nominal_output = self.outputs(nominal_states, info_nom["F_n"])
-
         def g(dx, du):
-            #Deviation of the next state and the outputs from their nominal values,
-            #given small perturbations in the current state and input, for every horizon step.
+            #Deviation of the next state and the outputs, given small perturbations in the current state and input,
+            #for every horizon step.
 
             #Perturb the state and input based on the provided deviations.
             perturbed_state = self.perturb(nominal_states, dx)
@@ -433,44 +674,161 @@ class Drone_Dynamics:
 
             #Propagate the perturbed state and input through the system dynamics.
             x_next, R_next, info = self.propagate_multi(perturbed_state, perturbed_input, MPC_dt_multiple)
+            outputs = self.outputs(perturbed_state, info["F_n"])
 
-            state_diff = self.state_error(x_next, x_next_nom, R_next, R_next_nom)
-            output_diff = self.outputs(perturbed_state, info["F_n"]) - nominal_output
+            #The nominal next state is this one with the gradient cut: at dx = 0 it's the same value, so the
+            #derivatives are the same, without a separate nominal pass through the model (~20% of the work)
+            state_diff = self.state_error(x_next, x_next.detach(), R_next, R_next.detach())
 
             #Each horizon step only depends on its own perturbation, so summing over the steps
             #keeps every step's derivatives separate: d(sum)/d(dx_k) = d(g_k)/d(dx_k).
             #One Jacobian of the sum then gives the Jacobians of all N steps at once.
-            return torch.cat([state_diff, output_diff], dim=-1).sum(0)
+            #The nominal next states and outputs come along as extra values (no derivatives).
+            return torch.cat([state_diff, outputs], dim=-1).sum(0), (x_next.detach(), outputs.detach())
 
-        #Compute the Jacobians of the function g with respect to the state and input deviations.
+        #Compute the Jacobians of the function g with respect to the state and input deviations
+        #(reverse mode, all 31 + M output rows at once; torch.func so it can be compiled as one graph).
         #Jx: (31+M, N, 18), Ju: (31+M, N, M) -> reordered so the horizon step comes first
         zeros_dx = torch.zeros(N, 18, device=self.device)
         zeros_du = torch.zeros(N, self.num_rotors, device=self.device)
-        Jx, Ju = torch.autograd.functional.jacobian(g, (zeros_dx, zeros_du), vectorize=True)
+        (Jx, Ju), (x_next_nom, nominal_output) = torch.func.jacrev(g, argnums=(0, 1), has_aux=True)(zeros_dx, zeros_du)
         Jx = Jx.permute(1, 0, 2)
         Ju = Ju.permute(1, 0, 2)
 
         #Convert the Jacobians into the standard state space form.
         A, B, C, D = Jx[:, :18], Ju[:, :18], Jx[:, 18:], Ju[:, 18:]
 
+        #The final state only keeps its output rows, without the normal force (output 0). zero_() rather than
+        #"= 0.0": assigning a Python number copies it over from the CPU, which a CUDA graph can't record.
+        if with_final_outputs:
+            A, B, D, x_next_nom = A[:-1], B[:-1], D[:-1], x_next_nom[:-1]
+            C = C.clone()
+            C[-1, 0].zero_()
+            nominal_output = nominal_output.clone()
+            nominal_output[-1, 0].zero_()
+
         #Return state space matrices, nominal next states, and nominal outputs.
         return A, B, C, D, x_next_nom, nominal_output
 
-    def linearize(self, state_vector, rotor_speeds, MPC_dt_multiple):
-        #Linearizes about ONE state and input (a horizon of 1). Kept for scripts that do it step by step.
-        A, B, C, D, x_next_nom, nominal_output = self.linearize_horizon(state_vector.unsqueeze(0), rotor_speeds.unsqueeze(0), MPC_dt_multiple)
-        return A[0], B[0], C[0], D[0], x_next_nom[0], nominal_output[0]
+    def horizon_jacobians_analytic(self, nominal_states, input_sequence, MPC_dt_multiple=1, with_final_outputs=False):
+        #The same Jacobians as horizon_jacobians (one model step per MPC step), with autograd only through the part
+        #with the networks: the total force and torque and the normal force (7 rows), as functions of the state and
+        #input deviations. The integrator, the state error and the outputs are differentiated by hand below, which
+        #takes them (about a third of the GPU kernels, forward and backward) out of the autograd pass.
+        #Error state dx: [position 0:3, velocity 3:6, attitude 6:9 (R = exp(dtheta) R_nom), angular velocity 9:12,
+        #previous velocity 12:15, previous angular velocity 15:18]
+        states = nominal_states[:-1] if with_final_outputs else nominal_states
+        N = states.shape[0]
 
-    def linearize_outputs(self, state_vector):
-        #Output rows only (no dynamics), for the final state of the horizon. No GNN involved.
-        #state_vector (19,) -> C (13+M, 18), nominal output (13+M,)
-        state_batch = state_vector.unsqueeze(0)
-        no_force = torch.zeros(1, device=self.device)
-        with torch.no_grad():
-            nominal_output = self.outputs(state_batch, no_force)
+        #Autograd with respect to the full 19-number state (no perturb() in the autograd pass), then mapped onto the
+        #error state: only the quaternion part isn't the identity, dq/d(dtheta) = 0.5 [-u^T; w I - [u]x] for
+        #q = (w, u) and R = exp(dtheta) R_nom
+        def g(dstate, du):
+            F_total, tau_total, _, info = self.forces_and_torques(states + dstate, input_sequence + du)
+            wrench = torch.cat([F_total, tau_total, info["F_n"].unsqueeze(-1)], dim=-1)          # (N, 7)
+            return wrench.sum(0), wrench.detach()
 
-        def h(dx):
-            return (self.outputs(self.perturb(state_batch, dx.unsqueeze(0)), no_force) - nominal_output)[0]
+        zeros_state = torch.zeros(N, 19, device=self.device)
+        zeros_du = torch.zeros(N, self.num_rotors, device=self.device)
+        (Wstate, Wu), wrench = torch.func.jacrev(g, argnums=(0, 1), has_aux=True)(zeros_state, zeros_du)
+        q = states[:, 6:10] / states[:, 6:10].norm(dim=-1, keepdim=True)
+        state_from_error = torch.zeros(N, 19, 18, device=self.device)
+        state_from_error[:, 0:6, 0:6] = torch.eye(6, device=self.device)
+        state_from_error[:, 6, 6:9] = -0.5 * q[:, 1:4]
+        state_from_error[:, 7:10, 6:9] = 0.5 * (q[:, 0, None, None] * torch.eye(3, device=self.device) - skew(q[:, 1:4]))
+        state_from_error[:, 10:19, 9:18] = torch.eye(9, device=self.device)
+        Wx = Wstate.permute(1, 0, 2) @ state_from_error              # (N, 7, 18)
+        Wu = Wu.permute(1, 0, 2)                                     # (N, 7, M)
+        F, tau, F_n = wrench[:, 0:3], wrench[:, 3:6], wrench[:, 6]
+        Fx, taux, Fu, tauu = Wx[:, 0:3], Wx[:, 3:6], Wu[:, 0:3], Wu[:, 3:6]
 
-        C = torch.autograd.functional.jacobian(h, torch.zeros(18, device=self.device), vectorize=True)
-        return C, nominal_output[0]
+        #The nominal step itself (no derivatives)
+        R = quat_to_rot_matrix(states[:, 6:10])
+        x_next_nom, _ = self.rigid_body_integrator_euler(F, tau, states, R)
+
+        #Selectors: d(part of the state)/d(dx)
+        eye18 = torch.eye(18, device=self.device).expand(N, 18, 18)
+        sel_p, sel_v, sel_th, sel_w = eye18[:, 0:3], eye18[:, 3:6], eye18[:, 6:9], eye18[:, 9:12]
+
+        #Integrator (rigid_body_integrator_euler):
+        #   v' = v + F/m dt,  p' = p + dt v',  w' = w + dt alpha,  alpha = M (tau - w x J w),  R' = exp(w' dt) R
+        #with J = R I R^T and M = R I^-1 R^T in the world frame. Attitude changes rotate them:
+        #d(J x)/d(dtheta) = -[J x]x + J [x]x, and the same for M.
+        dt, m = self.dt, self.mass
+        w = states[:, 10:13]
+        J = R @ self.I_body @ R.transpose(-1, -2)
+        M = R @ self.I_body_inv @ R.transpose(-1, -2)
+        Jw = matvec(J, w)
+        net = tau - torch.linalg.cross(w, Jw, dim=-1)
+        w_next = w + dt * matvec(M, net)
+
+        A_v = sel_v + dt / m * Fx
+        B_v = dt / m * Fu
+        A_p = sel_p + dt * A_v
+        B_p = dt * B_v
+
+        #d(net) = d(tau) - d(w) x J w - w x J d(w) - w x d(J) w
+        w_cross = skew(w)
+        d_net_x = (taux + (skew(Jw) - w_cross @ J) @ sel_w
+                   - w_cross @ (-skew(Jw) + J @ w_cross) @ sel_th)
+        d_alpha_x = (-skew(matvec(M, net)) + M @ skew(net)) @ sel_th + M @ d_net_x
+        A_w = sel_w + dt * d_alpha_x
+        B_w = dt * M @ tauu
+
+        #Attitude error of the next state: log(R' R'_nom^T) = J_l(a) da + exp(a) dtheta, with a = w' dt
+        a = w_next * dt
+        left_jacobian, rotation = so3_left_jacobian(a), so3_exp(a)
+        A_th = dt * left_jacobian @ A_w + rotation @ sel_th
+        B_th = dt * left_jacobian @ B_w
+
+        #The previous velocities of the next state are this state's velocities
+        A = torch.cat([A_p, A_v, A_th, A_w, sel_v, sel_w], dim=1)
+        B = torch.cat([B_p, B_v, B_th, B_w, torch.zeros(N, 6, self.num_rotors, device=self.device)], dim=1)
+
+        #Outputs at each state (and at the final state, with no normal force and no input)
+        output_states = nominal_states if with_final_outputs else states
+        normal_force = torch.cat([F_n, torch.zeros(output_states.shape[0] - N, device=self.device)])
+        C = self.output_jacobian(output_states)
+        C[:N, 0] = Wx[:, 6]
+        D = torch.zeros(N, self.output_size, self.num_rotors, device=self.device)
+        D[:, 0] = Wu[:, 6]
+        nominal_output = self.outputs(output_states, normal_force)
+        return A, B, C, D, x_next_nom, nominal_output
+
+    def output_jacobian(self, states):
+        #d(outputs)/d(dx) (B, 13+M, 18) for every output except the normal force (row 0, left at zero)
+        B = states.shape[0]
+        R = quat_to_rot_matrix(states[:, 6:10])
+        w = states[:, 10:13]
+        n = self.wall_normal_vector
+        eye18 = torch.eye(18, device=self.device).expand(B, 18, 18)
+        sel_p, sel_v, sel_th, sel_w = eye18[:, 0:3], eye18[:, 3:6], eye18[:, 6:9], eye18[:, 9:12]
+        C = torch.zeros(B, self.output_size, 18, device=self.device)
+
+        #Roll = atan2(R21, R22), pitch = asin(-R20). Row 2 of R changes with dtheta as
+        #d(R_2j)/d(dtheta) = [R_1j, -R_0j, 0]
+        def d_row2(j):
+            return torch.stack([R[:, 1, j], -R[:, 0, j], torch.zeros_like(R[:, 0, j])], dim=-1)    # (B, 3)
+        y, x = R[:, 2, 1], R[:, 2, 2]
+        d_roll = (x[:, None] * d_row2(1) - y[:, None] * d_row2(2)) / (x * x + y * y)[:, None]
+        d_pitch = -d_row2(0) / torch.sqrt((1 - R[:, 2, 0] ** 2).clamp_min(1e-12))[:, None]
+        C[:, 1, 6:9] = d_roll
+        C[:, 2, 6:9] = d_pitch
+
+        #Pad position p + R o, pad velocity v + w x R o, rod direction R r
+        lever = matvec(R, self.pad_offset.expand(B, 3))
+        C[:, 3:6] = sel_p - skew(lever) @ sel_th
+        C[:, 6:9] = sel_v - skew(lever) @ sel_w - skew(w) @ skew(lever) @ sel_th
+        C[:, 9:12] = -skew(matvec(R, self.rod_unit.expand(B, 3))) @ sel_th
+
+        #Wall distances n . (p + R q - c): d/dp = n, d/d(dtheta) = (R q) x n. The pad distance is the closest pad
+        #node's (the same node autograd would pick)
+        pad_points = torch.einsum('bij,nj->bni', R, self.model.pad_rest)                     # (B, 9, 3), from the COM
+        closest = ((states[:, None, 0:3] + pad_points - self.wall_center_point) @ n).argmin(dim=1)
+        pad_point = pad_points[torch.arange(B, device=self.device), closest]
+        rotor_points = torch.einsum('bij,nj->bni', R, self.model.rotor_pos)                  # (B, M, 3)
+        C[:, 12, 0:3] = n
+        C[:, 12, 6:9] = torch.linalg.cross(pad_point, n.expand(B, 3), dim=-1)
+        C[:, 13:, 0:3] = n
+        C[:, 13:, 6:9] = torch.linalg.cross(rotor_points, n.expand(B, self.num_rotors, 3), dim=-1)
+        return C

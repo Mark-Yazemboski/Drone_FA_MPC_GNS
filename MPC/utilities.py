@@ -42,12 +42,6 @@ def quat_to_rot_matrix(q):
             2 * (x * z - w * y),     2 * (y * z + w * x), 1 - 2 * (x * x + y * y),
     ], dim=-1).reshape(q.shape[:-1] + (3, 3))
 
-def quat_error_map(q_nom):
-    w, u = q_nom[0], q_nom[1:4]
-    u_cross = np.array([[0, -u[2], u[1]], [u[2], 0, -u[0]], [-u[1], u[0], 0]])
-    return 0.5 * np.vstack([-u[None, :], w * np.eye(3) - u_cross])
-
-
 def rot_matrix_to_quat(R):
     # R: (..., 3, 3) -> (..., 4) [w, x, y, z]. Branch-free Shepperd-style: uses the largest
     # of the four candidate denominators, so it's stable at every attitude.
@@ -65,10 +59,6 @@ def rot_matrix_to_quat(R):
     q = q.gather(-2, i.unsqueeze(-1).expand(*i.shape[:-1], 1, 4)).squeeze(-2)
     return q / q.norm(dim=-1, keepdim=True)
 
-
-def orthonormalize(R):
-    U, _, Vt = np.linalg.svd(R)
-    return U @ np.diag([1.0, 1.0, np.linalg.det(U @ Vt)]) @ Vt
 
 def vec_to_str(x):
     #Formats a vector for the MuJoCo XML
@@ -98,13 +88,9 @@ def so3_log_np(R):
         return vee
     return theta / np.sin(theta) * vee
 
-#Converts a torch tensor or numpy array to a numpy array, ensuring compatibility with Gurobi and other numpy-based operations
+#Converts a torch tensor or numpy array to a numpy array
 def to_np(v):
     return v.detach().cpu().numpy() if torch.is_tensor(v) else np.asarray(v)
-
-#Calculates the contact gate using a sigmoid function based on the pad distance, reference distance, and a smoothing factor tau
-def calculate_contact_gate(pad_dist, d0, tau):
-    return torch.sigmoid(torch.tensor((d0 - pad_dist) / tau)).item()
 
 #Current time, for timing sections of code. GPU calls return before the GPU has finished,
 #so when a CUDA device is given it waits for the GPU first; otherwise the GPU time would

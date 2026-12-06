@@ -54,7 +54,7 @@ FORCE_FLOOR = 0.05                  #N
 LTI_COLOR = "0.45"                  #gray
 SAMPLE_COLORS = [MODEL_COLOR, "#e34948", "#8c564b"]
 
-#Rows of the 17-number output vector (same packing as model.outputs)
+#Rows of the output vector (same packing as model.outputs)
 NORMAL_FORCE, PAD_POSITION = 0, slice(3, 6)
 
 
@@ -149,7 +149,7 @@ def linearized_outputs(x0, nominal_inputs, inputs):
 summary = []
 for name, s in start_points.items():
     nominal_inputs, _ = lagged(commands[s:s + HORIZON_LENGTH], motor_state_at(s), dt)
-    inputs = nominal_inputs + rng.uniform(-INPUT_STEP, INPUT_STEP, size=4)       #constant step, held over the horizon
+    inputs = nominal_inputs + rng.uniform(-INPUT_STEP, INPUT_STEP, size=model.num_rotors)       #constant step, held over the horizon
     nonlinear = gnn_outputs(states[s], inputs, model_steps_per_dt)
     ltv, lti, nominal = linearized_outputs(states[s], nominal_inputs, inputs)
 

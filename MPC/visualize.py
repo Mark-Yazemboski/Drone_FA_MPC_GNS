@@ -203,7 +203,7 @@ def animate_flight(drone_cfg, wall_normal, wall_point, state_history, dt,
 
 
 def plot_tracking(times, state_history, reference, pad_offset, wall_normal, wall_point,
-                  normal_force_history=None, predicted_force_history=None,
+                  normal_force_history=None, predicted_force_history=None, used_reference_force_history=None,
                   mujoco_friction_history=None, predicted_friction_history=None,
                   model_pad_distance_history=None, contact_d0=None,
                   input_history=None, hover_input=None,
@@ -215,6 +215,7 @@ def plot_tracking(times, state_history, reference, pad_offset, wall_normal, wall
     #   inputs figure:   rotor speeds (only if input_history is given)
     #times: (T,)   state_history: (T, 19)   reference: trajectory_generator.sample(times)
     #normal_force_history / predicted_force_history: (T,) MuJoCo / model normal force (N)
+    #used_reference_force_history: (T,) the reference F_n the MPC tracked, after the yaw limit (drawn where it's lower)
     #mujoco_friction_history / predicted_friction_history: (T, 3) MuJoCo / model friction, world frame (N)
     #model_pad_distance_history: (T,) closest pad node's distance to the wall (m)
     #contact_d0: center of the MPC's contact gate (m), drawn on the gap plot
@@ -245,7 +246,7 @@ def plot_tracking(times, state_history, reference, pad_offset, wall_normal, wall
     #Pad position: out of the wall (normal), along the wall (horizontal), up the wall (vertical)
     labels = ["normal (cm)", "along (cm)", "up (cm)"]
     for i in range(3):
-        axes[i].plot(times, reference_wall[:, i], color=REFERENCE_COLOR, linestyle="--", label="reference")
+        axes[i].plot(times, reference_wall[:, i], color=REFERENCE_COLOR, linestyle="--", zorder=4, label="reference")
         axes[i].plot(times, actual_wall[:, i], color=ACTUAL_COLOR, label="actual")
         axes[i].set_ylabel(labels[i])
     axes[0].axhline(0.0, color="black", linewidth=0.6)      # wall surface
@@ -276,7 +277,10 @@ def plot_tracking(times, state_history, reference, pad_offset, wall_normal, wall
 
     #Normal force: reference, MuJoCo, and what the model predicted
     ax = axes[0]
-    ax.plot(times, reference["normal_force"], color=REFERENCE_COLOR, linestyle="--", label="reference")
+    ax.plot(times, reference["normal_force"], color=REFERENCE_COLOR, linestyle="--", zorder=4, label="reference")
+    if used_reference_force_history is not None and np.any(used_reference_force_history < reference["normal_force"] - 1e-6):
+        ax.plot(times, used_reference_force_history, color=REFERENCE_COLOR, linewidth=1.0, alpha=0.8, zorder=5,
+                label="reference, yaw limited")
     if normal_force_history is not None:
         ax.plot(times, normal_force_history, color=ACTUAL_COLOR, label="MuJoCo")
         mark_off_scale(ax, times, normal_force_history, force_top)

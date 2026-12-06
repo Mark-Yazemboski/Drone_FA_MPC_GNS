@@ -157,8 +157,22 @@ class Trajectory_Generator:
 
         return self.make_segment(positions, forces, contact_flags)
 
+    def touch_wall(self, ref_trajectory, duration, contact_radius):
+        #Closes the standoff gap until the pad's contact sphere just touches the wall. No force and no contact flag
+        #yet, so the flag and the force ramp (push_ramp) start when the reference pad actually reaches the wall.
+        #Fixed duration, not a random one: drawing a random number here would shift every later draw, so the same
+        #seed would no longer give the same scenario as before.
+        num_steps = max(int(round(duration / self.Ref_traj_dt)), 2)
+
+        ref_pad_position_initial = ref_trajectory["pad_position"][-1]
+        distance_to_wall = self.Wall_normal_vector @ (ref_pad_position_initial - self.Wall_center_point)
+        ref_pad_position_final = ref_pad_position_initial - (distance_to_wall - contact_radius) * self.Wall_normal_vector
+
+        positions = self.min_jerk(ref_pad_position_initial, ref_pad_position_final, num_steps)
+        return self.make_segment(positions, np.zeros(num_steps), np.zeros(num_steps))
+
     def push_ramp(self, ref_trajectory, time_range, force_range=(0.5, 1.0), contact_depth=0.002):
-        #Closes the standoff gap and smoothly ramps the normal force from 0 to the push force.
+        #Starting from the pad touching the wall (touch_wall), smoothly ramps the normal force from 0 to the push force.
         #The position target ends slightly behind the wall surface (contact_depth); during contact
         #the MPC only tracks the in-plane position, so this mostly matters for the baseline controller.
         num_steps = self.steps_for(time_range)
@@ -294,8 +308,9 @@ class Trajectory_Generator:
         hold_traj = self.hold_mode(time_range=[0.5, 0.5])
         pad_contact_radius = 0.004
         move_traj = self.move_to_wall(hold_traj, time_range=[1.5, 2.0],standoff = pad_contact_radius + 0.005)
-        push_traj = self.push_ramp(move_traj, time_range=[0.5, 0.5], force_range=force_range)
-        segments = [hold_traj, move_traj, push_traj]
+        touch_traj = self.touch_wall(move_traj, duration=0.3, contact_radius=pad_contact_radius)
+        push_traj = self.push_ramp(touch_traj, time_range=[0.5, 0.5], force_range=force_range)
+        segments = [hold_traj, move_traj, touch_traj, push_traj]
 
         #Scenario-specific middle
         if scenario == "push":

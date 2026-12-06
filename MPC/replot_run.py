@@ -44,16 +44,19 @@ simulation_dt = float(data["simulation_dt"])
 times = data["times"]
 states = data["states"]
 
-#The model gives the drone geometry (pad offset)
+#The model gives the drone geometry (pad offset): the one the run used (settings.json, looked up in MPC_Model), or
+#Trained_model_path for older runs
+settings_file = run_folder / "settings.json"
+settings = json.loads(settings_file.read_text()) if settings_file.exists() else {}
+if "model_path" in settings and (SCRIPT_FOLDER / "MPC_Model" / Path(settings["model_path"]).name).exists():
+    Trained_model_path = SCRIPT_FOLDER / "MPC_Model" / Path(settings["model_path"]).name
 model = Drone_Dynamics(torch.device("cpu"), Trained_model_path, wall_normal_vector=wall_normal_vector,
                        wall_center_point=wall_center_point, wind_vector=data["wind_vector"])
 pad_offset = model.pad_offset.cpu().numpy()
 
 #MPC timestep: saved in newer runs, otherwise from settings.json (older runs, simulation_dt * MPC_dt_multiple)
 mpc_dt = saved("mpc_dt")
-settings_file = run_folder / "settings.json"
-if mpc_dt is None and settings_file.exists():
-    settings = json.loads(settings_file.read_text())
+if mpc_dt is None and "MPC_dt_multiple" in settings:
     mpc_dt = settings["simulation_dt"] * settings["MPC_dt_multiple"]
 
 #MPC contact gate center: saved in newer runs, otherwise the value the run file uses
@@ -61,8 +64,11 @@ mpc_gate_d0 = saved("mpc_gate_d0")
 if mpc_gate_d0 is None:
     mpc_gate_d0 = model.cfg.pad_contact_radius + 0.002
 
-#Inputs line up with the states (inputs[i] applied from times[i] to times[i+1]), so pad the last one with NaN
-inputs = saved("inputs")
+#The rotor speeds for the input plot (thrust + rate runs save them). Older rotor-speed runs plot the commands, which
+#line up with the states (inputs[i] applied from times[i] to times[i+1]), so the last one is padded with NaN.
+inputs = saved("rotor_speeds")
+if inputs is None:
+    inputs = saved("inputs")
 if inputs is not None and len(inputs) < len(times):
     inputs = np.vstack([inputs, np.full((len(times) - len(inputs), inputs.shape[1]), np.nan)])
 
@@ -75,6 +81,7 @@ trajectory_generator.reference_trajectory = {key[len("reference_"):]: data[key] 
 plot_tracking(times, states, trajectory_generator.sample(times), pad_offset, wall_normal_vector, wall_center_point,
               normal_force_history=saved("normal_force"),
               predicted_force_history=saved("predicted_force"),
+              used_reference_force_history=saved("used_reference_force"),
               mujoco_friction_history=saved("mujoco_friction"),
               predicted_friction_history=saved("predicted_friction"),
               model_pad_distance_history=saved("model_pad_distance"),

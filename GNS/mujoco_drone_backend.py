@@ -117,6 +117,8 @@ class Crash(Exception):
 # ======================================================================
 
 class MujocoDronePlant:
+    name = "mujoco"
+
     """The MuJoCo drone with the forces MuJoCo does not model added by hand
     (per-rotor drag at each hub), plus force logging. Used by the data
     generator and by the closed-loop evaluation, so both run identical physics.
@@ -134,12 +136,14 @@ class MujocoDronePlant:
         self.wall_gid = model.geom("wall").id
         n_pad = len(build_drone_graph(cfg_true)["pad_indices"])
         self.pad_gids = {model.geom(f"pad{k}").id: k for k in range(n_pad)}
+        self.n_pad = n_pad
         self.drone_gids = set(np.flatnonzero(model.geom_bodyid == self.bid).tolist())
         self.c_off = np.asarray(cfg_true.com_offset)
         self.rotor_r = np.asarray(cfg_true.rotor_pos) - self.c_off          # hubs relative to the COM, body frame
         a = np.asarray(cfg_true.rotor_axis, dtype=float)
         self.rotor_a = a / np.linalg.norm(a, axis=1, keepdims=True)
         self.qfrc_fluid = "qfrc_fluid" if hasattr(self.data, "qfrc_fluid") else "qfrc_passive"
+        self.aero_label_source = self.qfrc_fluid
         self._f6 = np.zeros(6)
 
     # COM position, attitude, body angular velocity, COM velocity (world).

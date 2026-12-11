@@ -24,6 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+from utilities import run_files
+
 
 CONTACT_FORCE = 0.05        #N, MuJoCo normal force above this counts as touching
 TYPE_ORDER = ["push", "vertical", "horizontal", "circle"]
@@ -72,7 +74,8 @@ def trajectory_type(ref_pad, ref_contact, n):
 
 
 def run_metrics(run_folder):
-    data = np.load(run_folder / "run_data.npz")
+    data_path, events_path = run_files(run_folder)
+    data = np.load(data_path)
     times, states = data["times"], data["states"]
     force = data["normal_force"]
     n = data["wall_normal_vector"]
@@ -113,7 +116,6 @@ def run_metrics(run_folder):
         release_delay = times[still_touching[-1] + 1] - contact_end
 
     #Solver events
-    events_path = run_folder / "events.csv"
     events = [line.split(",")[2] for line in events_path.read_text().splitlines()[1:]] if events_path.exists() else []
 
     return dict(
@@ -140,9 +142,9 @@ def spread(values, fmt):
     return format(lo, fmt) if format(lo, fmt) == format(hi, fmt) else f"{lo:{fmt}}–{hi:{fmt}}"
 
 
-folders = [Path(p) for p in sys.argv[1:] if (Path(p) / "run_data.npz").exists()]
+folders = [Path(p) for p in sys.argv[1:] if run_files(p)[0].exists()]
 if not folders:
-    sys.exit("No run folders with run_data.npz given. Usage: python results_table.py MPC_runs/final_*")
+    sys.exit("No run folders with run data given. Usage: python results_table.py MPC_runs/final_*")
 rows = [run_metrics(f) for f in folders]
 rows.sort(key=lambda r: (TYPE_ORDER.index(r["type"]), r["seed"]))
 

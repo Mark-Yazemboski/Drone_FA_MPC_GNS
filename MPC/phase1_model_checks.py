@@ -30,7 +30,7 @@ from model import Drone_Dynamics
 from mujoco_simulator import MujocoDroneSim
 import MPC_controller
 from MPC_controller import motor_step
-from utilities import quat_to_rot_matrix, quat_to_rot_matrix_np
+from utilities import quat_to_rot_matrix, quat_to_rot_matrix_np, run_files
 from visualize import (set_plot_style, figure_legend, save_figures, to_wall_frame, REPORT_WIDTH,
                        ACTUAL_COLOR, MODEL_COLOR)
 
@@ -64,7 +64,7 @@ run_folder = SCRIPT_FOLDER / "MPC_runs" / sys.argv[1]
 output_folder = run_folder / "phase1"
 output_folder.mkdir(exist_ok=True)
 
-data = np.load(run_folder / "run_data.npz")
+data = np.load(run_files(run_folder)[0])
 states, commands = data["states"], data["inputs"]
 dt = float(data["simulation_dt"])
 wall_normal, wall_point = data["wall_normal_vector"], data["wall_center_point"]

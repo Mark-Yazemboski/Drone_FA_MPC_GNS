@@ -4,7 +4,7 @@ For a fully actuated drone (DroneConfig.fully_actuated) it flies a full-wrench c
 drone level, like the MPC asks it to.
 
 Same controllers as the training-data generator, without the excitation noise and gain randomization.
-Saves MPC_runs/<name>/run_data.npz in the same format as the MPC runs (so open_loop_linearization_test.py
+Saves MPC_runs/<name>/<name>.npz in the same format as the MPC runs (so open_loop_linearization_test.py
 can use it), plus a tracking plot.
 
 Use the same --seed as an MPC run to fly the same wall, wind, and reference:
@@ -268,7 +268,7 @@ state_times = np.arange(len(states)) * simulation_dt
 
 #---------------------------------- Save ----------------------------------------
 
-np.savez(run_folder / "run_data.npz",
+np.savez(run_folder / f"{name}.npz",
          times=state_times,
          states=states,
          inputs=inputs,
@@ -282,7 +282,7 @@ np.savez(run_folder / "run_data.npz",
          seed=seed,
          reference_time=trajectory_generator.reference_time,
          **{"reference_" + key: value for key, value in reference_trajectory.items()})
-print("Saved run data to", run_folder / "run_data.npz")
+print("Saved run data to", run_folder / f"{name}.npz")
 
 #Inputs padded with a NaN row so they line up with the states, like the MPC runs
 input_history = np.vstack([inputs, np.full((1, inputs.shape[1]), np.nan)])

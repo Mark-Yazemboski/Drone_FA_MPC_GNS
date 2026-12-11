@@ -17,6 +17,7 @@ import torch
 from model import Drone_Dynamics
 from scenario_generator import Trajectory_Generator
 from visualize import plot_tracking, animate_flight
+from utilities import run_files
 
 SCRIPT_FOLDER = Path(__file__).resolve().parent
 Trained_model_path = SCRIPT_FOLDER / "MPC_Model" / "Trained_Model.pt"
@@ -32,7 +33,7 @@ args = parser.parse_args()
 
 #Loads the saved run
 run_folder = SCRIPT_FOLDER / "MPC_runs" / args.name
-data = np.load(run_folder / "run_data.npz")
+data = np.load(run_files(run_folder)[0])
 
 def saved(key):
     #Older runs (and the geometric baseline) don't have everything, so missing keys are None

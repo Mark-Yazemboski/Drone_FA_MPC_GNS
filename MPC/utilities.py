@@ -1,9 +1,20 @@
 import time
+from pathlib import Path
 import torch
 import numpy as np
 import mujoco
 
 # Logarithm map for SO(3): rotation matrix -> rotation vector
+def run_files(run_folder):
+    #A run's data and event log, named after the run: MPC_runs/<name>/<name>.npz and <name>_events.csv
+    #(older runs have run_data.npz and events.csv, which are used if the new names aren't there)
+    run_folder = Path(run_folder)
+    data, events = run_folder / f"{run_folder.name}.npz", run_folder / f"{run_folder.name}_events.csv"
+    if not data.exists() and (run_folder / "run_data.npz").exists():
+        data, events = run_folder / "run_data.npz", run_folder / "events.csv"
+    return data, events
+
+
 def so3_log(R):
     tr = R[..., 0, 0] + R[..., 1, 1] + R[..., 2, 2]
     cos_theta = ((tr - 1.0) * 0.5).clamp(-1.0 + 1e-7, 1.0 - 1e-7)

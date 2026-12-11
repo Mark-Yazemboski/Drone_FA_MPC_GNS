@@ -102,7 +102,7 @@ RUN_FOLDER = Path(__file__).resolve().parent / "MPC_runs" / RUN_NAME
 RUN_FOLDER.mkdir(parents=True, exist_ok=True)
 print("Run name:", RUN_NAME, "| seed:", SEED, "| scenario:", SCENARIO)
 print("Saving results to:", RUN_FOLDER)
-open_event_log(RUN_FOLDER / "events.csv")
+open_event_log(RUN_FOLDER / f"{RUN_NAME}_events.csv")
 
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
 
@@ -243,7 +243,7 @@ motor_speed_squared = hover_input ** 2
 
 def save_run_data(steps_done):
     #Everything needed to look at or replay this run
-    np.savez(RUN_FOLDER / "run_data.npz",
+    np.savez(RUN_FOLDER / f"{RUN_NAME}.npz",
              times=np.arange(steps_done + 1) * simulation_dt,
              states=state_vector[:steps_done + 1],
              inputs=input_vector[:steps_done],
@@ -269,7 +269,7 @@ def save_run_data(steps_done):
              reference_time=trajectory_generator.reference_time,
              **{"reference_" + key: value for key, value in reference_trajectory.items()},
              **{"timing_" + name: values[:steps_done] for name, values in timing_history.items()})
-    print(f"Saved run data ({steps_done} steps) to {RUN_FOLDER / 'run_data.npz'}")
+    print(f"Saved run data ({steps_done} steps) to {RUN_FOLDER / f'{RUN_NAME}.npz'}")
 
 
 #-------------------- Simulation loop ---------------------------------------------

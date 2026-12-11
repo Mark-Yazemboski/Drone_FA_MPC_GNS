@@ -1,0 +1,457 @@
+nohup: ignoring input
+[INFO][AppLauncher]: Using device: cpu
+[INFO][AppLauncher]: Loading experience file: /home/ari/ws/IsaacLab/apps/isaaclab.python.headless.kit
+Loading user config located at: '/home/ari/isaacsim/kit/data/Kit/Isaac-Sim/5.1/user.config.json'
+[Info] [carb] Logging to file: /home/ari/isaacsim/kit/logs/Kit/Isaac-Sim/5.1/kit_20261203_232840.log
+2026-12-04T04:28:40Z [0ms] [Warning] [carb.crashreporter-breakpad.plugin] [previous crash] preventing upload of minidump due to user opt-out: '/home/ari/isaacsim/kit/data/Kit/Isaac-Sim/5.1/ef78d842-2f02-4569-fd5adb8c-e5694b46.dmp'
+2026-12-04T04:28:40Z [174ms] [Warning] [omni.usd_config.extension] Enable omni.materialx.libs extension to use MaterialX
+2026-12-04T04:28:40Z [496ms] [Warning] [carb] Acquiring non optional plugin interface which is not listed as dependency: [omni::physx::IPhysxBenchmarks v1.0] (plugin: <default plugin>), by client: omni.physics.physx.plugin. Add it to CARB_PLUGIN_IMPL_DEPS() macro of a client.
+2026-12-04T04:28:40Z [644ms] [Warning] [omni.isaac.dynamic_control] omni.isaac.dynamic_control is deprecated as of Isaac Sim 4.5. No action is needed from end-users.
+2026-12-04T04:28:43Z [3,702ms] [Warning] [gpu.foundation.plugin] Skipping unsupported non-NVIDIA GPU: Intel(R) Iris(R) Xe Graphics (ADL GT2)
+2026-12-04T04:28:43Z [3,702ms] [Warning] [gpu.foundation.plugin] Skipping unsupported non-NVIDIA GPU: Intel(R) Iris(R) Xe Graphics (ADL GT2)
+
+|---------------------------------------------------------------------------------------------|
+| Driver Version: 580.196.07    | Graphics API: Vulkan
+|=============================================================================================|
+| GPU | Name                             | Active | LDA | GPU Memory | Vendor-ID | LUID       |
+|     |                                  |        |     |            | Device-ID | UUID       |
+|     |                                  |        |     |            | Bus-ID    |            |
+|---------------------------------------------------------------------------------------------|
+| 0   | NVIDIA GeForce RTX 3050 Ti Lap.. | Yes: 0 |     | 4096    MB | 10de      | 0          |
+|     |                                  |        |     |            | 25e0      | 57777d45.. |
+|     |                                  |        |     |            | 1         |            |
+|---------------------------------------------------------------------------------------------|
+| 1   | Intel(R) Iris(R) Xe Graphics (.. |        |     | 11752   MB | 8086      | 0          |
+|     |                                  |        |     |            | 46a6      | 8680a646.. |
+|     |                                  |        |     |            | 0         |            |
+|=============================================================================================|
+| OS: 24.04.4 LTS (Noble Numbat) ubuntu, Version: 24.04.4, Kernel: 7.0.0-44-generic
+| XServer Vendor: The X.Org Foundation, XServer Version: 12101011 (1.21.1.11)
+| Processor: 12th Gen Intel(R) Core(TM) i7-12700H
+| Bare Metal Cores: 14 | Bare Metal Logical Cores: 28
+| Available Cores:  20 
+|---------------------------------------------------------------------------------------------|
+| Total Memory (MB): 15670 | Free Memory: 10049
+| Total Page/Swap (MB): 4095 | Free Page/Swap: 4090
+|---------------------------------------------------------------------------------------------|
+2026-12-04T04:28:44Z [3,935ms] [Warning] [gpu.foundation.plugin] CPU performance profile is set to powersave. This profile sets the CPU to the lowest frequency reducing performance.
+2026-12-04T04:28:44Z [3,944ms] [Warning] [gpu.foundation.plugin] PCIe link width current (8) and maximum (16) for device 0 don't match.
+2026-12-04T04:28:44Z [3,944ms] [Warning] [gpu.foundation.plugin] IOMMU is enabled.
+2026-12-04T04:28:44Z [3,944ms] [Warning] [gpu.foundation.plugin] Detected IOMMU is enabled. Running CUDA peer-to-peer bandwidth and latency validation.
+Unidirectional P2P=Enabled Bandwidth (P2P Writes) Matrix (GB/s)
+   D\D     0 
+     0 167.74 
+P2P=Enabled Latency (P2P Writes) Matrix (us)
+   GPU     0 
+     0   1.24 
+
+   CPU     0 
+     0   3.24 
+2026-12-04T04:28:44Z [3,995ms] [Warning] [omni.kvdb.plugin] Disabling key-value database because another kit process is locking it
+
+[36m======================================================================================[0m
+[36m[1m[INFO][IsaacLab]: Logging to file: /tmp/isaaclab/logs/isaaclab_2026-12-03_23-28-44.log[0m
+[36m======================================================================================[0m
+
+[33m23:28:44 [simulation_context.py] WARNING: The `enable_external_forces_every_iteration` parameter in the PhysxCfg is set to False. If you are experiencing noisy velocities, consider enabling this flag. You may need to slightly increase the number of velocity iterations (setting it to 1 or 2 rather than 0), together with this flag, to improve the accuracy of velocity updates.[0m
+traj 0: slide      T=1495  15.6s
+traj 1: slide      T=2106  22.6s
+traj 2: hover_near T=726  7.6s
+traj 3: push       T=508  5.5s
+traj 4: slide      T=1766  19.3s
+traj 5: hover_near T=953  9.9s
+traj 6: slide      T=1328  14.3s
+traj 7: hover_near T=976  10.5s
+traj 8: slide      T=1752  18.4s
+traj 9: push       T=638  6.9s
+traj 10: hover_near T=698  7.3s
+traj 11: slide      T=1087  12.0s
+traj 12: arc        T=2551  27.0s
+traj 13: slide      T=1033  11.3s
+traj 14: slide      T=1109  12.4s
+traj 15: slide      T=1234  13.0s
+traj 16: free       T=974  9.8s
+traj 17: push       T=716  7.6s
+traj 18: slide      T=1532  15.9s
+traj 19: tap        T=798  8.4s
+traj 20: hover_near T=664  6.8s
+traj 21: tap        T=625  6.6s
+traj 22: slide      T=1311  14.0s
+traj 23: slide      T=1489  15.8s
+traj 24: hover_near T=740  7.6s
+traj 25: arc        T=1597  17.1s
+traj 26: arc        T=2793  29.6s
+traj 27: slide      T=1336  14.2s
+traj 28: slide      T=2213  23.3s
+traj 29: free       T=1021  10.2s
+traj 30: push       T=725  7.4s
+traj 31: slide      T=1796  19.0s
+traj 32: free       T=641  6.3s
+traj 33: slide      T=2980  31.7s
+traj 34: push       T=1697  17.6s
+traj 35: push       T=1087  11.6s
+traj 36: slide      T=1386  15.0s
+traj 37: arc        T=1462  15.6s
+traj 38: slide      T=1981  20.7s
+traj 39: hover_near T=883  9.5s
+traj 40: slide      T=1043  11.2s
+traj 41: push       T=2175  23.2s
+traj 42: arc        T=2083  21.6s
+traj 43: slide      T=806  8.7s
+traj 44: slide      T=1456  15.4s
+traj 45: push       T=773  8.1s
+traj 46: free       T=983  10.5s
+traj 47: hover_near T=910  9.6s
+traj 48: slide      T=1836  19.8s
+traj 49: tap        T=662  6.9s
+traj 50: push       T=1760  18.4s
+traj 51: hover_near T=672  6.9s
+traj 52: tap        T=841  9.0s
+traj 53: hover_near T=918  9.5s
+traj 54: hover_near T=930  9.4s
+traj 55: slide      T=2140  23.0s
+traj 56: tap        T=449  4.6s
+traj 57: slide      T=1403  15.5s
+traj 58: slide      T=1568  16.7s
+traj 59: push       T=1529  16.0s
+traj 60: free       T=819  8.5s
+traj 61: hover_near T=995  10.4s
+traj 62: tap        T=817  8.4s
+traj 63: slide      T=1670  17.5s
+traj 64: push       T=1470  14.8s
+traj 65: push       T=961  10.1s
+traj 66: hover_near T=739  7.6s
+traj 67: push       T=836  8.8s
+traj 68: push       T=963  10.3s
+traj 69: hover_near T=805  8.5s
+traj 70: arc        T=1989  21.0s
+traj 71: push       T=1202  12.6s
+traj 72: slide      T=1523  16.3s
+traj 73: hover_near T=723  7.6s
+traj 74: push       T=1601  16.6s
+traj 75: tap        T=594  6.2s
+traj 76: push       T=784  8.4s
+traj 77: slide      T=1417  15.0s
+traj 78: free       T=1042  10.7s
+traj 79: push       T=1094  11.7s
+traj 80: slide      T=1578  16.7s
+traj 81: slide      T=1650  17.7s
+traj 82: push       T=871  9.2s
+traj 83: hover_near T=732  7.7s
+traj 84: push       T=685  7.3s
+traj 85: push       T=764  8.1s
+traj 86: push       T=558  5.8s
+traj 87: slide      T=1490  16.4s
+traj 88: push       T=1426  15.0s
+traj 89: hover_near T=876  9.2s
+traj 90: hover_near T=882  9.2s
+traj 91: slide      T=1630  16.7s
+traj 92: arc        T=2518  26.3s
+traj 93: push       T=1055  11.3s
+traj 94: push       T=887  9.6s
+traj 95: push       T=657  6.7s
+traj 96: slide      T=926  9.6s
+traj 97: hover_near T=922  9.9s
+traj 98: hover_near T=602  6.2s
+traj 99: arc        T=1235  13.1s
+traj 100: arc        T=1782  19.0s
+traj 101: slide      T=1284  13.9s
+traj 102: hover_near T=613  6.3s
+traj 103: tap        T=446  4.7s
+traj 104: slide      T=1395  14.5s
+traj 105: tap        T=729  7.7s
+traj 106: hover_near T=755  7.7s
+traj 107: push       T=803  8.4s
+traj 108: slide      T=1380  14.8s
+traj 109: push       T=1011  10.8s
+traj 110: push       T=1205  12.8s
+traj 111: push       T=853  9.1s
+traj 112: slide      T=1220  13.2s
+traj 113: slide      T=2018  21.5s
+traj 114: slide      T=2483  26.6s
+traj 115: free       T=774  7.8s
+traj 116: slide      T=1415  14.9s
+traj 117: push       T=1699  17.3s
+traj 118: hover_near T=779  8.3s
+traj 119: arc        T=1843  19.3s
+traj 120: push       T=983  10.1s
+traj 121: tap        T=446  4.5s
+traj 122: slide      T=1578  16.9s
+traj 123: arc        T=2018  21.3s
+traj 124: slide      T=1380  15.1s
+traj 125: arc        T=911  10.0s
+traj 126: slide      T=1753  18.3s
+traj 127: slide      T=1523  16.6s
+traj 128: slide      T=1974  20.9s
+traj 129: hover_near T=800  8.5s
+traj 130: free       T=747  7.5s
+traj 131: slide      T=1571  16.5s
+traj 132: hover_near T=710  7.6s
+traj 133: push       T=828  9.0s
+traj 134: slide      T=1849  19.2s
+traj 135: slide      T=1113  11.9s
+traj 136: slide      T=1090  11.9s
+traj 137: slide      T=1445  16.2s
+traj 138: hover_near T=892  9.3s
+traj 139: push       T=1415  15.0s
+traj 140: hover_near T=1012  10.7s
+traj 141: arc        T=1780  18.8s
+traj 142: tap        T=340  3.5s
+traj 143: free       T=1131  11.7s
+traj 144: slide      T=957  10.1s
+traj 145: slide      T=1964  21.0s
+traj 146: arc        T=1122  12.4s
+traj 147: push       T=1437  15.7s
+traj 148: slide      T=1425  14.9s
+traj 149: slide      T=879  9.2s
+traj 150: arc        T=1062  11.6s
+traj 151: slide      T=1252  13.7s
+traj 152: slide      T=1234  13.4s
+traj 153: push       T=711  7.6s
+traj 154: slide      T=862  9.1s
+traj 155: hover_near T=885  9.1s
+traj 156: push       T=1241  13.3s
+traj 157: push       T=688  7.4s
+traj 158: free       T=783  8.2s
+traj 159: hover_near T=673  7.4s
+traj 160: push       T=712  7.5s
+traj 161: hover_near T=676  7.0s
+traj 162: slide      T=1595  17.0s
+traj 163: hover_near T=748  8.1s
+traj 164: arc        T=880  9.6s
+traj 165: push       T=851  9.1s
+traj 166: slide      T=1574  17.0s
+traj 167: push       T=1972  20.8s
+traj 168: arc        T=1890  20.3s
+traj 169: slide      T=1632  18.0s
+traj 170: hover_near T=919  9.8s
+traj 171: slide      T=1824  19.8s
+traj 172: free       T=978  10.2s
+traj 173: hover_near T=623  6.6s
+traj 174: arc        T=1766  19.4s
+traj 175: slide      T=1351  14.4s
+traj 176: arc        T=1609  17.3s
+traj 177: arc        T=1678  18.0s
+traj 178: slide      T=932  10.3s
+traj 179: tap        T=369  4.2s
+traj 180: push       T=1221  13.2s
+traj 181: push       T=964  10.2s
+traj 182: slide      T=1447  15.3s
+traj 183: arc        T=2354  25.5s
+traj 184: arc        T=1236  13.4s
+traj 185: slide      T=1051  11.1s
+traj 186: slide      T=1083  11.2s
+traj 187: arc        T=1558  16.8s
+traj 188: push       T=1472  15.6s
+traj 189: tap        T=712  7.4s
+traj 190: slide      T=1155  12.2s
+traj 191: arc        T=1701  18.6s
+traj 192: push       T=927  9.8s
+traj 193: tap        T=734  7.6s
+traj 194: hover_near T=941  9.8s
+traj 195: arc        T=1299  13.6s
+traj 196: slide      T=794  8.7s
+traj 197: hover_near T=908  9.7s
+traj 198: hover_near T=671  6.9s
+traj 199: arc        T=2116  22.7s
+traj 200: slide      T=1689  18.2s
+traj 201: push       T=704  7.6s
+traj 202: slide      T=2250  23.7s
+traj 203: slide      T=1221  12.5s
+traj 204: arc        T=988  10.8s
+traj 205: slide      T=1300  14.2s
+traj 206: hover_near T=766  8.0s
+traj 207: arc        T=1205  12.5s
+traj 208: slide      T=2140  22.3s
+traj 209: slide      T=848  9.0s
+traj 210: slide      T=1400  15.0s
+traj 211: tap        T=653  6.9s
+traj 212: arc        T=1502  15.9s
+traj 213: arc        T=1148  12.4s
+traj 214: arc        T=1042  11.4s
+traj 215: arc        T=2174  23.3s
+traj 216: hover_near T=667  6.9s
+traj 217: push       T=956  10.0s
+traj 218: hover_near T=826  8.4s
+traj 219: push       T=813  8.7s
+traj 220: tap        T=676  6.9s
+traj 221: push       T=773  8.2s
+traj 222: hover_near T=923  9.9s
+traj 223: slide      T=1388  15.1s
+traj 224: arc        T=2321  24.4s
+traj 225: tap        T=516  5.4s
+traj 226: hover_near T=874  9.0s
+traj 227: arc        T=935  9.6s
+traj 228: push       T=2309  24.3s
+traj 229: free       T=926  9.7s
+traj 230: push       T=813  8.9s
+traj 231: hover_near T=969  10.2s
+traj 232: slide      T=980  10.5s
+traj 233: hover_near T=811  8.3s
+traj 234: tap        T=447  4.6s
+traj 235: slide      T=1429  15.2s
+traj 236: hover_near T=764  8.0s
+traj 237: push       T=1125  12.2s
+traj 238: tap        T=499  5.1s
+traj 239: push       T=1647  18.1s
+traj 240: tap        T=499  5.8s
+traj 241: arc        T=3586  40.7s
+traj 242: slide      T=1033  11.8s
+traj 243: slide      T=2318  26.3s
+traj 244: push       T=822  9.0s
+traj 245: push       T=785  8.8s
+traj 246: slide      T=1201  13.9s
+traj 247: arc        T=2488  27.8s
+traj 248: tap        T=416  4.6s
+traj 249: push       T=618  6.9s
+traj 250: push       T=880  9.9s
+traj 251: push       T=1292  13.5s
+traj 252: arc        T=1384  15.0s
+traj 253: hover_near T=952  9.8s
+traj 254: arc        T=2206  23.5s
+traj 255: hover_near T=696  7.7s
+traj 256: arc        T=1219  13.4s
+traj 257: arc        T=2517  26.7s
+traj 258: push       T=782  8.4s
+traj 259: free       T=929  9.6s
+traj 260: hover_near T=697  7.6s
+traj 261: push       T=992  10.8s
+traj 262: hover_near T=945  9.7s
+traj 263: arc        T=1896  19.8s
+traj 264: arc        T=1281  13.7s
+traj 265: arc        T=1681  17.6s
+traj 266: slide      T=1541  16.6s
+traj 267: push       T=908  9.7s
+traj 268: slide      T=1114  12.1s
+traj 269: push       T=1417  14.8s
+traj 270: push       T=1246  13.2s
+traj 271: push       T=961  10.2s
+traj 272: push       T=538  5.4s
+traj 273: hover_near T=770  8.4s
+traj 274: slide      T=1417  15.4s
+traj 275: push       T=1559  16.4s
+traj 276: hover_near T=665  7.0s
+traj 277: arc        T=1923  20.3s
+traj 278: free       T=923  9.6s
+traj 279: slide      T=1073  11.8s
+traj 280: push       T=833  8.7s
+traj 281: hover_near T=841  8.8s
+traj 282: slide      T=1008  10.7s
+traj 283: tap        T=723  7.7s
+traj 284: tap        T=706  7.4s
+traj 285: free       T=706  7.5s
+traj 286: slide      T=1483  15.5s
+traj 287: arc        T=1119  11.7s
+traj 288: arc        T=1630  17.2s
+traj 289: slide      T=1777  19.4s
+traj 290: push       T=793  8.5s
+traj 291: tap        T=372  4.0s
+traj 292: slide      T=2088  22.6s
+traj 293: push       T=902  9.4s
+traj 294: slide      T=1554  16.3s
+traj 295: tap        T=695  7.7s
+traj 296: slide      T=1997  21.6s
+traj 297: push       T=1811  18.9s
+traj 298: slide      T=1276  13.9s
+traj 299: push       T=695  7.6s
+traj 300: slide      T=1050  11.7s
+traj 301: push       T=950  10.2s
+traj 302: push       T=907  9.9s
+traj 303: hover_near T=810  8.6s
+traj 304: slide      T=1086  11.9s
+traj 305: slide      T=1125  12.1s
+traj 306: arc        T=1225  13.4s
+traj 307: push       T=842  9.4s
+traj 308: slide      T=1486  16.5s
+traj 309: free       T=930  10.6s
+traj 310: tap        T=662  7.7s
+traj 311: hover_near T=976  10.9s
+traj 312: arc        T=1439  15.6s
+traj 313: free       T=583  5.8s
+traj 314: arc        T=1884  20.1s
+traj 315: tap        T=1087  11.4s
+traj 316: arc        T=1820  19.5s
+traj 317: tap        T=858  8.8s
+traj 318: hover_near T=655  6.8s
+traj 319: tap        T=488  5.1s
+traj 320: arc        T=2019  21.4s
+traj 321: slide      T=1302  13.9s
+traj 322: slide      T=1335  14.4s
+traj 323: slide      T=961  10.2s
+traj 324: hover_near T=785  8.1s
+traj 325: push       T=1115  11.6s
+traj 326: push       T=632  6.5s
+traj 327: arc        T=2006  21.3s
+traj 328: tap        T=669  6.8s
+traj 329: push       T=1855  18.9s
+traj 330: slide      T=1496  15.7s
+traj 331: slide      T=2036  21.6s
+traj 332: push       T=1321  13.8s
+traj 333: arc        T=1966  21.3s
+traj 334: hover_near T=941  10.2s
+traj 335: tap        T=495  5.4s
+traj 336: slide      T=814  8.6s
+traj 337: slide      T=1723  18.3s
+traj 338: slide      T=1707  18.6s
+traj 339: slide      T=1167  12.3s
+traj 340: tap        T=772  8.0s
+traj 341: push       T=1882  19.7s
+traj 342: slide      T=1509  15.9s
+traj 343: push       T=590  6.2s
+traj 344: push       T=1350  14.5s
+traj 345: free       T=765  7.8s
+traj 346: push       T=986  10.5s
+traj 347: push       T=873  9.0s
+traj 348: push       T=597  6.2s
+traj 349: push       T=1083  11.3s
+traj 350: tap        T=635  6.5s
+traj 351: push       T=1222  12.7s
+traj 352: slide      T=1449  15.4s
+traj 353: hover_near T=735  8.1s
+traj 354: push       T=700  7.7s
+traj 355: push       T=1137  12.3s
+traj 356: push       T=1138  11.7s
+traj 357: push       T=628  6.8s
+traj 358: push       T=1353  14.2s
+traj 359: hover_near T=726  7.8s
+traj 360: slide      T=1067  11.8s
+traj 361: tap        T=370  3.8s
+traj 362: tap        T=472  4.9s
+traj 363: push       T=841  8.8s
+traj 364: tap        T=679  7.2s
+traj 365: free       T=829  8.5s
+traj 366: slide      T=1575  16.9s
+traj 367: slide      T=1945  20.8s
+traj 368: arc        T=2255  24.0s
+traj 369: push       T=1073  11.4s
+traj 370: slide      T=920  10.0s
+traj 371: push       T=752  8.0s
+traj 372: push       T=1012  10.9s
+traj 373: slide      T=1229  13.1s
+traj 374: push       T=1730  18.4s
+traj 375: slide      T=1315  13.8s
+traj 376: hover_near T=681  7.2s
+traj 377: hover_near T=957  10.2s
+traj 378: push       T=764  8.1s
+traj 379: push       T=1234  13.3s
+traj 380: push       T=605  6.4s
+traj 381: slide      T=1377  14.5s
+traj 382: slide      T=1667  17.9s
+traj 383: arc        T=931  9.7s
+traj 384: slide      T=1169  12.2s
+traj 385: slide      T=2297  24.5s
+traj 386: arc        T=1625  17.1s
+traj 387: hover_near T=870  8.9s
+traj 388: tap        T=418  4.6s
+traj 389: slide      T=1782  18.7s
+traj 390: slide      T=1508  16.0s
+traj 391: arc        T=1997  21.6s
+traj 392: slide      T=1697  18.4s
+traj 393: push       T=708  7.6s
+traj 394: arc        T=2101  22.6s
+traj 395: arc        T=1266  13.8s
+traj 396: slide      T=2560  27.6s
+traj 397: slide      T=1154  12.2s
+traj 398: slide      T=2309  23.7s
+traj 399: slide      T=2686  26.7s
+done: 400 trajectories, 0 discarded; config -> data/is_hexa/drone_config.json

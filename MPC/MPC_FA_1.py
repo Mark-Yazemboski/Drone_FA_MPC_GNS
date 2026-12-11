@@ -48,7 +48,7 @@ warnings.filterwarnings("ignore", message=".*np.chararray.*")
 
 #==================================== SETTINGS ====================================
 
-RUN_NAME = "FA_20ms_42_C_wind_3N_Pushmarg_3"
+RUN_NAME = "FA_C42W_F3_muLearned"
 
 #None = a random seed (printed and saved, so the run can be repeated)
 SEED = 42
@@ -348,7 +348,7 @@ for step, time_now in enumerate(t):
     if friction_estimator is not None:
         friction_scale = friction_estimator.update()
         model.set_friction_scale(friction_scale)
-        model_params["mu"] = model.friction_mu * friction_scale
+        model_params["mu"] = friction_estimator.model_mu * friction_scale
         friction_scale_history[step + 1] = friction_scale
         friction_estimate_updated[step + 1] = friction_estimator.updated
         print(f"  friction scale: {friction_scale:.3f}" + (" (sliding, updated)" if friction_estimator.updated else ""))

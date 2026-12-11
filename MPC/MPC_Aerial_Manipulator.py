@@ -57,7 +57,7 @@ SEED = 1234
 SCENARIO = "line_vertical"
 
 #N, reference normal force while in contact (the FA hexa runs used 3.0)
-PUSH_FORCE = 1.0
+PUSH_FORCE = 3.0
 
 #Environment (drawn from these ranges with the seed)
 WIND_RANGE = (0.0, 0.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
@@ -70,7 +70,7 @@ WALL_FRICTION = 0.4
 HORIZON_LENGTH = 20
 
 #Trained GNN (contact + aero). The drone (quad or FA hexa) comes from its checkpoint.
-MODEL_PATH = Path(__file__).resolve().parent / "MPC_Model" / "20ms_L64_mp32_final.pt"
+MODEL_PATH = Path(__file__).resolve().parent / "MPC_Model" / "hexa_20ms_final.pt"
 
 #Friction: the MPC plans with the model's friction (contact forces along the wall) times a scale.
 #   ESTIMATE_FRICTION: True = the scale is estimated online while the pad slides (friction_estimator.py), starting from

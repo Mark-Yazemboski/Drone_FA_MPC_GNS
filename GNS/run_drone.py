@@ -18,7 +18,7 @@ from plot_training_history import plot_loss_history
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------- data ----------------
-trajectory_folder = os.path.join(script_dir, "data/MPC_mj_drone_wind")
+trajectory_folder = os.path.join(script_dir, "data/mj_hexa_20ms")
 # Fixed split of 500 trajectories: 0-299 training pool, 300-399 validation, 400-499 test.
 # Val and test never change, so every run (and every ablation) is scored on the same
 # data. N_train picks how much of the pool to train on; smaller runs use the first
@@ -46,11 +46,11 @@ settings = DroneTrainSettings(
     h=2,                            # velocity history: h+1 input frames
     # each GNN: MLP width, Linear layers per MLP, message-passing steps (own weights),
     # and repeats of those steps (same weights). Total rounds = steps x repeats.
-    aero_latent_dim=128, aero_mlp_layers=2, aero_msg_passing_steps=4, aero_msg_passing_repeats=1,
-    contact_latent_dim=128, contact_mlp_layers=2, contact_msg_passing_steps=3, contact_msg_passing_repeats=1,
+    aero_latent_dim=64, aero_mlp_layers=2, aero_msg_passing_steps=3, aero_msg_passing_repeats=1,
+    contact_latent_dim=64, contact_mlp_layers=2, contact_msg_passing_steps=2, contact_msg_passing_repeats=1,
     contact_d0=0.0045, contact_tau=0.001,   # gate: pad sphere radius 4 mm + margin
     contact_dist_clamp=(-0.01, 0.02),        # contact GNN's wall-distance input clamped to this range (m)
-    aero_dist_max=1.0,                      # rotor-to-wall distance input clamped/scaled by this (m)
+    aero_dist_max=2.0,                      # rotor-to-wall distance input clamped/scaled by this (m)
     aero_rotor_axis_feature=True,           # rotor nodes also see their rotor axis (tilted rotors)
 
     # ---- physical coefficients (learned in stage 1, frozen in stage 2) ----
@@ -65,7 +65,7 @@ settings = DroneTrainSettings(
     k_pad_init=0.05,                # pad drag    k_pad * |u| u
 
     # ---- windows / batches ----
-    multistep=8, batch_size=1024,
+    multistep=4, batch_size=1024,
     eval_batch_size=2048,           # no-grad passes only (stats, refit, validation): speed, not results
     pred_loss="mse",                # prediction loss, both stages: "mse" or "huber" (linear beyond huber_delta)
     huber_delta=1.0,                # normalized units: 1 = RMS of the signal the stage learns
@@ -102,7 +102,7 @@ settings = DroneTrainSettings(
     best_metric="val_huber",         # checkpoint kept: "val_loss" (MSE), "val_huber", or "pad_err" (pad error after val_horizon)
 )
 
-run_name = "noisestuff"
+run_name = "hexa_20ms"
 model_folder_path = os.path.join(script_dir, "models", run_name)
 save_model_path = os.path.join(model_folder_path, run_name + ".pt")
 

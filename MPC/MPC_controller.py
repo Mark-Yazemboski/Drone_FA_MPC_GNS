@@ -121,7 +121,7 @@ TOUCH_SPEED   = 0.02            # m/s, allowed speed into the wall at contact
 #"At the pad" means the sideways force comes with the torque that keeps the body from swinging around the pad,
 #so the push and the rod orientation cost ask for the same thing instead of fighting (see stuck_push_arrays).
 PUSH_WEIGHT     = 1 / 0.1**2    # 0.1 N, for both the push force and the swing (as a force at the pad)
-PUSH_MARGIN     = 2.0           # over the friction limit: the push is one cost among several, so the drone delivers
+PUSH_MARGIN     = 3.0           # over the friction limit: the push is one cost among several, so the drone delivers
                                 # less than the target
 SLIDE_MIN_SPEED = 0.01          # m/s, wanted in-plane speed above this counts as a slide
 #The push is sized from the larger of the plan's and the reference's normal force: from the plan's alone, a sagging
@@ -149,9 +149,9 @@ DRONE_SETTINGS = dict(
     quad=dict(),
     fa_hexa=dict(
         POSITION_WEIGHT=1 / 0.01**2,
-        ROD_YAW_WEIGHT=1 / (0.05 / 3)**2,
+        ROD_YAW_WEIGHT=1 / (0.008 / 3)**2,
         ROD_PITCH_WEIGHT=1 / (0.1 / 3)**2,
-        ATTITUDE_WEIGHT=1 / 0.05**2,
+        ATTITUDE_WEIGHT=1 / 0.01**2,
         PUSH_MARGIN=3.0,
         COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
         COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 30.0, 30.0, 30.0]),

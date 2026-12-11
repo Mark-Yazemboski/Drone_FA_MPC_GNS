@@ -30,9 +30,9 @@ When it updates:
 friction_coefficient is the mu the yaw-limited normal force (yaw_force_limit.py) is sized with:
     theta x model_mu x yaw_factor
     model_mu:   the model's own sliding friction / normal force, a plain average of the sliding steps so far until
-                there's a time constant's worth, then the moving average (before the first slide, the model's learned
-                mu). It used to be set by the first sliding step alone and only averaged in slowly after, which left
-                it up to 15% off on the same wall depending on that one step.
+                there's a time constant's worth, then the moving average (before the first slide, the network's
+                implied mu from training, model.friction_mu). It used to be set by the first sliding step alone and
+                only averaged in slowly after, which left it up to 15% off on the same wall depending on that one step.
     yaw_factor: the feedback half of the yaw limit. While sliding, the yaw torque the rotors actually spend (from the
                 rotor speeds; on hardware the ESCs' rpm or the mixer's output) is fit against what the cap's formula
                 expects at this state (theta x model_mu x F_n x pad lever x horizontal share of the slide). When the
@@ -115,7 +115,7 @@ class FrictionScaleEstimator:
         self.bias = np.zeros(6)
         self.unexplained_scale = None   #the usual size of the residual off the direction of g (running RMS)
         self.contact_steps = 0
-        self.model_mu = float(model.friction_mu)    #the model's sliding friction / normal force, averaged while sliding
+        self.model_mu = float(model.friction_mu)    #the model's sliding friction / normal force (implied mu), averaged while sliding
         self.mu_weight = 0.0
         self.sum_xx = 0.0                   #yaw factor fit: expected (x) and spent (y) yaw use while sliding
         self.sum_xy = 0.0

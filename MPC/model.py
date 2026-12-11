@@ -61,6 +61,18 @@ def matches_reference(label, result, reference):
     return True
 
 
+def implied_friction_mu(checkpoint):
+    #The network's sliding |Ft|/Fn (summed over the sliding pad nodes of the validation set) at the contact stage's last
+    #validation, saved in the checkpoint's training history (final and best checkpoints both have it). None if missing.
+    history = checkpoint.get("history", {})
+    for stage in ("contact", "aero"):
+        values = [entry["forces"]["slide_mu_implied"] for entry in history.get(stage, {}).get("val", [])
+                  if "slide_mu_implied" in entry.get("forces", {})]
+        if values:
+            return float(values[-1])
+    return None
+
+
 class Drone_Dynamics:
 
     # Initialize the drone dynamics model with the given model path.
@@ -104,7 +116,14 @@ class Drone_Dynamics:
         self.command_size = 4 if self.planar else 6
         self.motor_kf = float(self.model.params.k_f)
         self.motor_km = float(self.model.params.k_m)        
-        self.friction_mu = float(torch.exp(checkpoint["phys"]["log_mu"]))     #learned friction coefficient
+        #The friction coefficient the MPC plans with (the push, the yaw limit, the friction estimator's start): the
+        #network's own |Ft|/Fn while sliding, from the last validation of training. The learned mu (log_mu) is only a
+        #parameter of the Coulomb loss and can settle away from what the network predicts (0.19 vs 0.37 on the hexa).
+        self.friction_mu_learned = float(torch.exp(checkpoint["phys"]["log_mu"]))
+        self.friction_mu = implied_friction_mu(checkpoint)
+        if self.friction_mu is None:
+            print("WARNING: no implied mu in this checkpoint's training history, using the learned mu")
+            self.friction_mu = self.friction_mu_learned
         #Scales the model's friction (the contact forces along the wall); 1 = as learned. Set by the run file (a fixed
         #margin, or the friction estimator's latest value) through set_friction_scale. A tensor, so the CUDA graphs
         #and compiled steps read its current value on every replay instead of keeping the one they were recorded with.

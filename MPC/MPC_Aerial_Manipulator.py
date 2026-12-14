@@ -51,16 +51,16 @@ warnings.filterwarnings("ignore", message=".*np.chararray.*")
 RUN_NAME = "Baseline"
 
 #None = a random seed (printed and saved, so the run can be repeated)
-SEED = 1234
+SEED = 42
 
 #Reference trajectory: "push", "line_horizontal", "line_vertical" or "circle"
-SCENARIO = "line_vertical"
+SCENARIO = "circle"
 
 #N, reference normal force while in contact (the FA hexa runs used 3.0)
 PUSH_FORCE = 3.0
 
 #Environment (drawn from these ranges with the seed)
-WIND_RANGE = (0.0, 0.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
+WIND_RANGE = (0.5, 3.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
 WALL_YAW_RANGE = (-np.pi / 6, np.pi / 6)    #rad, the wall's rotation about the vertical
 #MuJoCo's friction coefficient (pad and wall). The model was trained at 0.4; change it only to test the controller on a
 #wall the model doesn't know (e.g. 0.25 / 0.6)
@@ -77,7 +77,7 @@ MODEL_PATH = Path(__file__).resolve().parent / "MPC_Model" / "hexa_20ms_final.pt
 #                      FRICTION_SCALE; False = FRICTION_SCALE, fixed
 #Horizontal seeds 7 / 42 / 1234, pad RMS: on the trained wall (0.4) fixed 1.0 2-4 mm, estimated 2-6 mm (settles at
 #0.96-1.04); on a 0.25 wall fixed 1.0 19-21 mm, estimated 6-8 mm.
-ESTIMATE_FRICTION = True
+ESTIMATE_FRICTION = False
 FRICTION_SCALE = 1.0
 
 #Yaw-limited normal force (yaw_force_limit.py): the reference F_n is lowered while the pad slides sideways, so the

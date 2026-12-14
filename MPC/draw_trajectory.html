@@ -1,0 +1,260 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Draw a wall trajectory</title>
+<!--
+Draws the pad's path on the wall for the MPC's "drawn" scenario (scenario_generator.py).
+Open this file in a browser, draw, and Save: the .json goes next to MPC_Aerial_Manipulator.py, with
+SCENARIO = "drawn" and DRAWN_PATH set to its name.
+
+The view is the drone's: looking at the wall. The origin is the wall's center point. The drone starts hovering in
+front of it, as in the sweep runs, flies to the first stroke's first point and touches the wall there, and follows
+the stroke. Where the pen was lifted, the pad lets go of the wall, backs off 5 cm, and flies to the next stroke's
+first point to touch and push again.
+
+Saved per stroke point: [right, up] in m, the time since the first point in s, and the pointer pressure (0-1: a
+mouse reports 0.5 while pressed, a pen reports how hard it presses). Only the path and the slide speed are used for
+now; the time and pressure are kept so a pen-drawn force profile can be added later.
+-->
+<style>
+  body { font-family: system-ui, sans-serif; margin: 16px; color: #222; display: flex; gap: 20px; flex-wrap: wrap; }
+  canvas { border: 1px solid #999; touch-action: none; cursor: crosshair; background: #fff; }
+  #panel { max-width: 340px; font-size: 14px; line-height: 1.4; }
+  #panel h2 { font-size: 17px; margin: 0 0 8px; }
+  button { margin: 2px 4px 2px 0; padding: 5px 10px; font-size: 14px; }
+  label { display: block; margin-top: 8px; }
+  input[type=number], input[type=text] { width: 110px; }
+  table { border-collapse: collapse; margin-top: 10px; }
+  td { padding: 2px 8px 2px 0; }
+  .note { color: #666; font-size: 13px; margin-top: 10px; }
+  .warn { color: #b00; }
+</style>
+</head>
+<body>
+<canvas id="wall"></canvas>
+<div id="panel">
+  <h2>Pad path on the wall</h2>
+  <div>
+    <button id="undo">Undo stroke</button>
+    <button id="clear">Clear</button>
+  </div>
+  <div>
+    <button id="save">Save .json</button>
+    <button id="load">Load .json</button>
+    <input id="file" type="file" accept=".json" hidden>
+  </div>
+  <label>File name <input id="name" type="text" value="drawn_path"></label>
+  <label>Slide speed (m/s) <input id="speed" type="number" value="0.08" min="0.01" max="0.3" step="0.01"></label>
+  <table>
+    <tr><td>Strokes</td><td id="strokes">0</td></tr>
+    <tr><td>Drawn length</td><td id="length">0 cm</td></tr>
+    <tr><td>Slide time</td><td id="slide">0 s</td></tr>
+    <tr><td>Whole run</td><td id="total">-</td></tr>
+    <tr><td>Pointer</td><td id="pointer">-</td></tr>
+  </table>
+  <div id="warning" class="warn"></div>
+  <div class="note">
+    Looking at the wall from the drone, ±1 m around the wall center (gray ring, where the sweep runs touch; MuJoCo's
+    wall is 4 x 4 m around it; change RANGE at the top of the script to see more). Grid lines every 5 cm. The drone
+    starts in front of the wall center, flies to the start of your first stroke and touches there (red dot); the
+    dashed lines are where you lifted the pen: the pad lets go of the wall, backs off 5 cm, flies to the start of
+    the next stroke and pushes again there. The path is smoothed (about 1 cm) and flown at a constant
+    speed with 0.3 s speed-up and slow-down, so how fast you draw doesn't matter.<br><br>
+    For scale, the sweeps used lines of 10-15 cm and circles of 10-20 cm radius at 0.05-0.10 m/s.
+  </div>
+</div>
+
+<script>
+const RANGE = 1.0;              // m shown each way from the wall center
+const WALL_EDGE = 2.0;          // m: MuJoCo's wall is 4 x 4 m around its center (the model's wall is endless)
+const RAMP_TIME = 0.3;          // s, as in scenario_generator.py
+const OTHER_SEGMENTS = [4.8, 5.3];   // s: hover, approach, push, settles and release around the slide
+const APPROACH_SPEED = 0.6;     // m/s: the approach's top speed (scenario_generator.py's move_to_wall)
+const HOP_DISTANCE = 0.041;     // m: between strokes the pad backs off 5 cm and flies to ~1 cm in front of the next
+const HOP_FIXED = 2.8;          // s per hop besides the flight: release, touch, push, settles
+
+const canvas = document.getElementById("wall");
+const context = canvas.getContext("2d");
+let size = 600;
+let strokes = [];               // each stroke: list of [right, up, time, pressure]
+let drawing = null;             // the stroke being drawn
+let startTime = null;           // timeStamp of the first point (ms)
+let timeOffset = 0;             // s: after loading a file, new strokes' times continue after its last point
+let pointerType = "-";
+
+function resize() {
+  size = Math.max(320, Math.min(window.innerWidth - 400, window.innerHeight - 40, 760));
+  const ratio = window.devicePixelRatio || 1;
+  canvas.style.width = canvas.style.height = size + "px";
+  canvas.width = canvas.height = Math.round(size * ratio);
+  context.setTransform(ratio, 0, 0, ratio, 0, 0);
+  redraw();
+}
+
+// Wall coordinates (m, right and up from the wall center) <-> canvas pixels
+const toPixels = (right, up) => [(right + RANGE) / (2 * RANGE) * size, (RANGE - up) / (2 * RANGE) * size];
+function toWall(event) {
+  const box = canvas.getBoundingClientRect();
+  const x = (event.clientX - box.left) / box.width, y = (event.clientY - box.top) / box.height;
+  return [(2 * x - 1) * RANGE, (1 - 2 * y) * RANGE];
+}
+
+function line(points, color, width, dashed) {
+  if (points.length < 2) return;
+  context.strokeStyle = color; context.lineWidth = width; context.setLineDash(dashed ? [6, 5] : []);
+  context.beginPath();
+  points.forEach((p, i) => { const [x, y] = toPixels(p[0], p[1]); i ? context.lineTo(x, y) : context.moveTo(x, y); });
+  context.stroke();
+  context.setLineDash([]);
+}
+
+function redraw() {
+  context.clearRect(0, 0, size, size);
+
+  // Grid: every 5 cm, darker and labeled every 10 cm
+  context.font = "11px system-ui"; context.fillStyle = "#888";
+  const lines = Math.round(RANGE / 0.05);
+  for (let i = -lines; i <= lines; i++) {
+    const value = i * 0.05, major = i % 2 === 0;
+    line([[value, -RANGE], [value, RANGE]], major ? "#ccc" : "#eee", 1);
+    line([[-RANGE, value], [RANGE, value]], major ? "#ccc" : "#eee", 1);
+    if (major && i !== 0 && Math.abs(i) < lines) {
+      const [x] = toPixels(value, 0), [, y] = toPixels(0, value);
+      context.fillText((value * 100).toFixed(0), x + 2, size - 4);
+      context.fillText((value * 100).toFixed(0), 3, y - 2);
+    }
+  }
+  line([[-RANGE, 0], [RANGE, 0]], "#999", 1);
+  line([[0, -RANGE], [0, RANGE]], "#999", 1);
+  context.fillText("right (cm) →", size - 80, size - 16);
+  context.fillText("up (cm) ↑", 3, 12);
+
+  // The flights between strokes (off the wall), then the strokes
+  const all = strokes.concat(drawing ? [drawing] : []);
+  all.forEach((stroke, i) => {
+    if (i > 0) line([all[i - 1][all[i - 1].length - 1], stroke[0]], "#888", 1.5, true);
+    line(stroke, "#1f5fbf", 2.5);
+  });
+
+  // Wall center (gray ring), and where the pad touches: the first point drawn (red)
+  const [xc, yc] = toPixels(0, 0);
+  context.strokeStyle = "#888"; context.lineWidth = 1.5;
+  context.beginPath(); context.arc(xc, yc, 5, 0, 2 * Math.PI); context.stroke();
+  if (all.length) {
+    const [xt, yt] = toPixels(all[0][0][0], all[0][0][1]);
+    context.fillStyle = "#d22"; context.beginPath(); context.arc(xt, yt, 5, 0, 2 * Math.PI); context.fill();
+  }
+  updateStats();
+}
+
+function updateStats() {
+  // Slide time per stroke (each speeds up and slows down on its own), and the hops between strokes
+  const speed = Math.max(parseFloat(document.getElementById("speed").value) || 0.08, 0.01);
+  let length = 0, slide = 0, hops = 0, outside = false;
+  strokes.forEach((stroke, k) => {
+    let strokeLength = 0;
+    for (let i = 1; i < stroke.length; i++) {
+      strokeLength += Math.hypot(stroke[i][0] - stroke[i - 1][0], stroke[i][1] - stroke[i - 1][1]);
+    }
+    stroke.forEach(p => { outside = outside || Math.max(Math.abs(p[0]), Math.abs(p[1])) > WALL_EDGE - 0.1; });
+    length += strokeLength;
+    slide += strokeLength > 1e-3 ? Math.max(strokeLength / speed, RAMP_TIME) + RAMP_TIME : 0.5;
+    if (k > 0) {
+      const previous = strokes[k - 1][strokes[k - 1].length - 1];
+      const hop = Math.hypot(stroke[0][0] - previous[0], stroke[0][1] - previous[1]);
+      hops += HOP_FIXED + Math.max(1.0, 1.875 * Math.hypot(HOP_DISTANCE, hop) / APPROACH_SPEED + 0.3);
+    }
+  });
+  // A first point far from the center makes the approach longer (it starts about 35 cm out from the wall center)
+  const first = strokes.length ? Math.hypot(strokes[0][0][0], strokes[0][0][1]) : 0;
+  const approach = Math.max(0, 1.875 * Math.hypot(0.35, first) / APPROACH_SPEED - 1.4);
+  const extra = slide + hops + approach;
+  document.getElementById("strokes").textContent = strokes.length;
+  document.getElementById("length").textContent = (100 * length).toFixed(1) + " cm";
+  document.getElementById("slide").textContent = slide.toFixed(1) + " s";
+  document.getElementById("total").textContent = strokes.length
+    ? `${(extra + OTHER_SEGMENTS[0]).toFixed(1)}-${(extra + OTHER_SEGMENTS[1]).toFixed(1)} s` : "-";
+  document.getElementById("pointer").textContent = pointerType;
+  document.getElementById("warning").textContent = outside
+    ? "Part of the path is within 10 cm of the edge of MuJoCo's wall." : "";
+}
+
+function addPoint(event) {
+  if (startTime === null) startTime = event.timeStamp;
+  const [right, up] = toWall(event);
+  const pressure = event.pressure > 0 ? event.pressure : 0.5;
+  drawing.push([+right.toFixed(5), +up.toFixed(5), +(timeOffset + (event.timeStamp - startTime) / 1000).toFixed(4), +pressure.toFixed(3)]);
+}
+
+canvas.addEventListener("pointerdown", event => {
+  canvas.setPointerCapture(event.pointerId);
+  pointerType = event.pointerType;
+  drawing = [];
+  addPoint(event);
+  redraw();
+});
+canvas.addEventListener("pointermove", event => {
+  if (!drawing) return;
+  // A pen sends points faster than the screen refreshes: use all of them
+  const events = event.getCoalescedEvents ? event.getCoalescedEvents() : [event];
+  events.forEach(addPoint);
+  redraw();
+});
+function endStroke() {
+  if (!drawing) return;
+  if (drawing.length > 1) strokes.push(drawing);
+  drawing = null;
+  redraw();
+}
+canvas.addEventListener("pointerup", endStroke);
+canvas.addEventListener("pointercancel", endStroke);
+
+document.getElementById("undo").onclick = () => { strokes.pop(); redraw(); };
+document.getElementById("clear").onclick = () => { strokes = []; startTime = null; timeOffset = 0; redraw(); };
+document.getElementById("speed").oninput = updateStats;
+
+document.getElementById("save").onclick = () => {
+  if (!strokes.length) { alert("Draw a path first."); return; }
+  const data = {
+    format: "drawn_wall_path_v1",
+    description: "Pad path on the wall for scenario_generator.py's 'drawn' scenario. Coordinates in m, seen " +
+                 "from the drone looking at the wall: right, up, from the wall center. The pad touches at the " +
+                 "first point. Each point: [right, up, time s, pressure 0-1].",
+    slide_speed: parseFloat(document.getElementById("speed").value) || 0.08,
+    pointer: pointerType,
+    strokes: strokes,
+  };
+  const blob = new Blob([JSON.stringify(data)], { type: "application/json" });
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(blob);
+  link.download = (document.getElementById("name").value.trim() || "drawn_path").replace(/\.json$/, "") + ".json";
+  link.click();
+  URL.revokeObjectURL(link.href);
+};
+
+document.getElementById("load").onclick = () => document.getElementById("file").click();
+document.getElementById("file").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    strokes = data.strokes;
+    document.getElementById("speed").value = data.slide_speed ?? 0.08;
+    document.getElementById("name").value = file.name.replace(/\.json$/, "");
+    pointerType = data.pointer ?? "-";
+    const last = strokes[strokes.length - 1];
+    startTime = null;
+    timeOffset = last ? last[last.length - 1][2] + 0.5 : 0;
+    redraw();
+  } catch (error) {
+    alert("Couldn't read that file: " + error.message);
+  }
+  event.target.value = "";
+};
+
+window.addEventListener("resize", resize);
+resize();
+</script>
+</body>
+</html>

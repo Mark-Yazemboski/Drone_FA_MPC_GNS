@@ -6,7 +6,7 @@ loop (inner_loop.py) turns them into rotor thrusts at 500 Hz in the sim, and the
 drone comes from the model's checkpoint: MPC_controller.use_drone sizes the QP and applies its DRONE_SETTINGS. Its tuning lives in MPC_controller.py, inner_loop.py,
 friction_estimator.py and yaw_force_limit.py; this file only holds the experiment.
 
-Results go to MPC_runs/<RUN_NAME>: run_data.npz, settings.json, events.csv, the tracking plots, and a flight GIF.
+Results go to MPC_runs/<RUN_NAME>: <RUN_NAME>.npz, settings.json, <RUN_NAME>_events.csv, the tracking plots, and a flight GIF.
 
 Run (from the MPC folder; HPIPM's and BLASFEO's lib folders on LD_LIBRARY_PATH):
     python MPC_Aerial_Manipulator.py
@@ -23,8 +23,10 @@ if SIMULATOR == "isaac":
     from isaac_drone_backend import launch_app
     launch_app()
 
+import gc
 import json
 import os
+import shutil
 import warnings
 from dataclasses import asdict
 from pathlib import Path
@@ -48,19 +50,22 @@ warnings.filterwarnings("ignore", message=".*np.chararray.*")
 
 #==================================== SETTINGS ====================================
 
-RUN_NAME = "Baseline"
+RUN_NAME = "FA_draw_slow_push1.5"
 
 #None = a random seed (printed and saved, so the run can be repeated)
-SEED = 42
+SEED = 1234
 
-#Reference trajectory: "push", "line_horizontal", "line_vertical" or "circle"
-SCENARIO = "circle"
+#Reference trajectory: "push", "line_horizontal", "line_vertical", "circle", or "drawn" (the path in DRAWN_PATH)
+SCENARIO = "drawn"
+
+#For "drawn": the .json saved by draw_trajectory.html (relative to this folder, or a full path)
+DRAWN_PATH = "drawn_path.json"
 
 #N, reference normal force while in contact (the FA hexa runs used 3.0)
 PUSH_FORCE = 3.0
 
 #Environment (drawn from these ranges with the seed)
-WIND_RANGE = (0.5, 3.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
+WIND_RANGE = (0.0, 0.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
 WALL_YAW_RANGE = (-np.pi / 6, np.pi / 6)    #rad, the wall's rotation about the vertical
 #MuJoCo's friction coefficient (pad and wall). The model was trained at 0.4; change it only to test the controller on a
 #wall the model doesn't know (e.g. 0.25 / 0.6)
@@ -77,7 +82,7 @@ MODEL_PATH = Path(__file__).resolve().parent / "MPC_Model" / "hexa_20ms_final.pt
 #                      FRICTION_SCALE; False = FRICTION_SCALE, fixed
 #Horizontal seeds 7 / 42 / 1234, pad RMS: on the trained wall (0.4) fixed 1.0 2-4 mm, estimated 2-6 mm (settles at
 #0.96-1.04); on a 0.25 wall fixed 1.0 19-21 mm, estimated 6-8 mm.
-ESTIMATE_FRICTION = False
+ESTIMATE_FRICTION = True
 FRICTION_SCALE = 1.0
 
 #Yaw-limited normal force (yaw_force_limit.py): the reference F_n is lowered while the pad slides sideways, so the
@@ -86,6 +91,11 @@ FRICTION_SCALE = 1.0
 #normal force running 30-40% above the reference step to step: at 0.8 those spikes ran yaw out on wind circle 42, at
 #0.7 it was clean (yaw use 95th percentile 0.86).
 YAW_FORCE_LIMIT = 0.7
+
+#An MPC update slower than this (s) is thrown away, as on hardware its command would arrive too late: the drone flies
+#the previous plan's next command instead, and it's logged as a late_update event. None = always use the new plan.
+# UPDATE_DEADLINE = 0.020
+UPDATE_DEADLINE = None
 
 #==================================================================================
 
@@ -136,6 +146,8 @@ if device.type == "cuda":
 drone_name = MPC_controller.use_drone(model)
 MOTOR_MIN, MOTOR_MAX, INPUT_SIZE = MPC_controller.MOTOR_MIN, MPC_controller.MOTOR_MAX, MPC_controller.INPUT_SIZE
 print(f"drone: {drone_name} ({model.num_rotors} rotors, {INPUT_SIZE} commands, rotor speed limit {MOTOR_MAX:.0f} rad/s)")
+print(f"friction mu: {model.friction_mu:.3f} (the network's sliding Ft/Fn; learned mu {model.friction_mu_learned:.3f}), "
+      f"push margin {MPC_controller.PUSH_MARGIN}")
 
 #The MPC runs once per model step, and the sim steps once per MPC step (the sim records the pose for its
 #finite-difference velocities once per model step, so a shorter sim step would hand the MPC a stale state)
@@ -148,8 +160,13 @@ gate_center = model.cfg.pad_contact_radius + MPC_controller.CONTACT_GATE_MARGIN
 #-------------------- Reference trajectory and simulator ---------------------------------------------
 
 trajectory_generator.set_pad_offset(pad_offset)
-trajectory_time_length, reference_trajectory = trajectory_generator.generate_trajectory(SCENARIO,
-                                                                                        force_range=(PUSH_FORCE, PUSH_FORCE))
+drawn_path = None
+if SCENARIO == "drawn":
+    #A copy goes with the results, so the run can be repeated after the drawing changes
+    drawn_path = Path(__file__).resolve().parent / DRAWN_PATH
+    shutil.copy(drawn_path, RUN_FOLDER / "drawn_path.json")
+trajectory_time_length, reference_trajectory = trajectory_generator.generate_trajectory(
+    SCENARIO, force_range=(PUSH_FORCE, PUSH_FORCE), drawn_path=drawn_path)
 
 hover_input = model.calculate_hover_inputs().cpu().numpy()
 hover_command = model.hover_command(hover_input)
@@ -190,10 +207,11 @@ model_params = dict(k_f=model.motor_kf, mass=model.mass, gravity=float(model.cfg
 controller_settings = {name: (value.tolist() if isinstance(value, np.ndarray) else value)
                        for name, value in vars(MPC_controller).items()
                        if name.isupper() and isinstance(value, (int, float, str, bool, np.ndarray))}
-settings = dict(name=RUN_NAME, seed=SEED, scenario=SCENARIO, simulator=SIMULATOR, drone=drone_name, push_force=PUSH_FORCE, wind_range=list(WIND_RANGE),
+settings = dict(name=RUN_NAME, seed=SEED, scenario=SCENARIO, drawn_path=str(drawn_path) if drawn_path else None,
+                simulator=SIMULATOR, drone=drone_name, push_force=PUSH_FORCE, wind_range=list(WIND_RANGE),
                 wall_yaw_range=list(WALL_YAW_RANGE), wall_friction=WALL_FRICTION, horizon_length=HORIZON_LENGTH,
                 model_path=str(MODEL_PATH), estimate_friction=ESTIMATE_FRICTION, friction_scale=FRICTION_SCALE,
-                yaw_force_limit=YAW_FORCE_LIMIT, mpc_dt=MPC_dt, inner_loop=asdict(inner_loop_config),
+                yaw_force_limit=YAW_FORCE_LIMIT, update_deadline=UPDATE_DEADLINE, mpc_dt=MPC_dt, inner_loop=asdict(inner_loop_config),
                 controller=controller_settings, wind_vector=wind_vector.tolist(),
                 wall_normal_vector=wall_normal_vector.tolist(), wall_center_point=wall_center_point.tolist())
 with open(RUN_FOLDER / "settings.json", "w") as file:
@@ -222,6 +240,7 @@ rotor_speed_history = np.full((steps + 1, model.num_rotors), np.nan)    #the sim
 rotor_speed_history[0] = hover_input
 friction_scale_history = np.full(steps + 1, float(FRICTION_SCALE))     #the friction scale each step planned with
 friction_estimate_updated = np.zeros(steps + 1, dtype=bool)            #whether the estimator updated (pad sliding)
+late_update = np.zeros(steps + 1, dtype=bool)                          #whether the update was late (previous plan flown)
 used_reference_force_history = np.full(steps + 1, np.nan)              #the reference F_n tracked, after the yaw limit
 planned_output_history = np.full((steps + 1, HORIZON_LENGTH + 1, model.output_size), np.nan, dtype=np.float32)
 
@@ -256,6 +275,7 @@ def save_run_data(steps_done):
              friction_scale=friction_scale_history[:steps_done + 1],
              friction_estimate_updated=friction_estimate_updated[:steps_done + 1],
              used_reference_force=used_reference_force_history[:steps_done + 1],
+             late_update=late_update[:steps_done + 1],
              planned_outputs=planned_output_history[:steps_done + 1],
              initial_state=trajectory_generator.initial_state,
              hover_input=hover_input,
@@ -278,6 +298,12 @@ crash_logged = False
 print("Starting simulation:", steps, "steps")
 for step, time_now in enumerate(t):
     print("Time step:", step)
+    if step == 1:
+        #Everything set up so far (step 0 compiles and captures the graphs) lives for the whole run: take it out of
+        #Python's garbage collector's scans, so a collection can't stall an MPC update scanning torch's and MuJoCo's
+        #objects (suspected cause of the ~30 ms stalls once or twice a run; the slow_update events say)
+        gc.collect()
+        gc.freeze()
     step_start = timer(device)
 
     #What the model predicts the contact force will be over this step, at the rotors' speeds now (for the plots)
@@ -315,6 +341,7 @@ for step, time_now in enumerate(t):
 
     # ---------------- MPC update ----------------
     mpc_start = timer(device)
+    gc_before = [stats["collections"] for stats in gc.get_stats()]
 
     #The reference over the horizon, with the normal force lowered where a sideways slide would need too much yaw
     reference_window = trajectory_generator.get_reference_window(time_now, MPC_dt, HORIZON_LENGTH)
@@ -348,7 +375,7 @@ for step, time_now in enumerate(t):
     if friction_estimator is not None:
         friction_scale = friction_estimator.update()
         model.set_friction_scale(friction_scale)
-        model_params["mu"] = model.friction_mu * friction_scale
+        model_params["mu"] = friction_scale * friction_estimator.model_mu     #the push: theta x the model's own Ft/Fn
         friction_scale_history[step + 1] = friction_scale
         friction_estimate_updated[step + 1] = friction_estimator.updated
         print(f"  friction scale: {friction_scale:.3f}" + (" (sliding, updated)" if friction_estimator.updated else ""))
@@ -370,6 +397,16 @@ for step, time_now in enumerate(t):
 
     command = input_sequence[0]
     timing_history["mpc_total"][step] = timer(device) - mpc_start
+
+    #Too late (step 0 doesn't count: it compiles and records the CUDA graph): fly the previous plan's next command, and
+    #start the next update from the previous plan
+    if step > 0 and UPDATE_DEADLINE is not None and timing_history["mpc_total"][step] > UPDATE_DEADLINE:
+        input_sequence = rollout_input_sequence
+        command = input_sequence[0]
+        late_update[step] = True
+        gc_runs = [stats["collections"] - before for stats, before in zip(gc.get_stats(), gc_before)]
+        log_event("late_update", f"{1000 * timing_history['mpc_total'][step]:.0f} ms, flew the previous plan; "
+                                 f"garbage collections during it (generation 0/1/2): {gc_runs}")
     timing_history["step_total"][step] = timer(device) - step_start
     print(f"  command: {np.round(command, 3)} | MPC update: {timing_history['mpc_total'][step]:.3f} s")
 

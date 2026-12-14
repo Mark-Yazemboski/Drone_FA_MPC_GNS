@@ -2,8 +2,9 @@
 #
 #The QP's inputs are the inner loop's commands (inner_loop.py), which it turns into rotor speed commands:
 #   quad (rotors all along body z):  [collective thrust (N), p, q, r (body rates, rad/s)]
-#   FA hexa (tilted rotors):          [Fx, Fy, Fz (body-frame force, N), p, q, r] mpc_control_batched writes the QP for the whole horizon as rows on each step's variables and
-#solves it with HPIPM (the QP solver inside acados, a Riccati-based solver made for MPC).
+#   FA hexa (tilted rotors):          [Fx, Fy, Fz (body-frame force, N), p, q, r]
+#mpc_control_batched writes the QP for the whole horizon as rows on each step's variables and solves it with HPIPM
+#(the QP solver inside acados, a Riccati-based solver made for MPC).
 #
 #Everything in this file is tuned and shouldn't need changing between runs; the run file holds the experiment settings.
 #The values below are the quad's; DRONE_SETTINGS (at the end of the settings) holds what's different for other drones,
@@ -57,10 +58,19 @@ ROD_PITCH_WEIGHT = 1 / 0.1**2   # rad up or down off the wall normal
 ANG_VEL_WEIGHT   = 1 / 0.5**2   # 0.5 rad/s
 #Roll and pitch (outputs 1 and 2) against level. 0 = off (the quad has to tilt to move); the FA hexa keeps level.
 ATTITUDE_WEIGHT  = 0.0
+#What the position and velocity costs track. False: the pad (the quad, which moves by tilting). True: the body (COM),
+#against the COM reference body_reference puts the pad on its reference with the drone level and facing the wall.
+#For a fully actuated drone: rotating then doesn't move what's tracked, so tilting or yawing the long rod to swing
+#the pad isn't a cheap way to cut the position error, and the attitude costs don't have to fight it.
+BODY_TRACKING    = False
 #Normal force: 0.3 N. Tighter (0.15 N) held the force better in the old rotor-speed controller, but with thrust + rate
 #commands 0.3 N is better: vertical 1234 went 2.8 -> 1.5 mm, 0.15 -> 0.10 N, and the MPC can give up some force when
 #yaw runs out in a sideways slide.
 NORMAL_FORCE_WEIGHT = 1 / 0.3**2
+#Velocity into or out of the wall while the reference is in contact (the position and velocity costs above drop it
+#then), wherever the plan has the pad: damps the motion against the wall, which otherwise only the stiff contact force
+#acts on. 0 = off (the quad: its push on the wall comes through its attitude, which slows it down already).
+CONTACT_NORMAL_VELOCITY_WEIGHT = 0.0
 
 #Contact gate: the costs and constraints that apply in contact are weighted by a sigmoid of the planned pad distance,
 #centered CONTACT_GATE_MARGIN outside the pad's contact spheres (so it's ~1 when touching), CONTACT_GATE_TAU wide
@@ -121,13 +131,17 @@ TOUCH_SPEED   = 0.02            # m/s, allowed speed into the wall at contact
 #"At the pad" means the sideways force comes with the torque that keeps the body from swinging around the pad,
 #so the push and the rod orientation cost ask for the same thing instead of fighting (see stuck_push_arrays).
 PUSH_WEIGHT     = 1 / 0.1**2    # 0.1 N, for both the push force and the swing (as a force at the pad)
-PUSH_MARGIN     = 3.0           # over the friction limit: the push is one cost among several, so the drone delivers
-                                # less than the target
+PUSH_MARGIN     = 2.0           # over the friction limit: the push is one cost among several, so the drone delivers
+                                # less than the target. Tuned with the learned mu: with the implied mu (model.friction_mu
+                                # now) it needs scaling by learned / implied for the same push (TODO quad)
 SLIDE_MIN_SPEED = 0.01          # m/s, wanted in-plane speed above this counts as a slide
 #The push is sized from the larger of the plan's and the reference's normal force: from the plan's alone, a sagging
 #normal force shrank the push with it (stuck in the vertical slide, F_n drifted from 1.0 to ~0.45 N and the pad stayed
 #stuck and fell behind)
 PUSH_FORCE_FROM_REFERENCE = True
+#The push is sized from the reference's normal force alone: a contact force spike (the pad hitting the wall) then can't
+#make a big push right as the pad bounces off and friction vanishes
+PUSH_FORCE_REFERENCE_ONLY = False
 CATCH_UP_TIME   = 0.5           # s, the wanted speed includes closing the in-plane position error over this time
 
 #Pulling the pad off: where the reference releases (no contact, moving away from the wall) but the plan still has
@@ -140,21 +154,32 @@ PULL_OFF_FORCE  = 0.2           # N, away from the wall
 
 #---------------------------------- Other drones ----------------------------------------
 #What's different from the quad values above, per drone (use_drone picks the entry from the model's config):
-#   fa_hexa: AM-Bench's fully actuated hexa (tilted rotors, 23 N each) with the 1.2 m rod. Its rod/attitude tolerances
-#     are a third of the quad's (the same pad error is a 3x smaller angle on a rod 3x longer), position 1 cm, a push
-#     margin of 3 (with PUSH_MARGIN 2, margin x learned mu landed on the true friction and the plan tilted instead of
-#     sliding), roll and pitch held level, and its command is the body force vector (forces scaled by its ~4x weight)
-#     plus rates. Its yaw comes from the tilted rotors, so the yaw rate gain is back up to 20.
+#   fa_hexa: AM-Bench's fully actuated hexa (tilted rotors, 23 N each) with the 1.2 m rod. It tracks the body, not the
+#     pad (BODY_TRACKING: tracking the pad, the plans pitched and then yawed the 1.2 m rod to swing a stuck pad, and
+#     the tight attitude weights that stopped that made contact chatter). Rod/attitude tolerances a third of the quad's,
+#     position 1 cm, push margin 3 (with the implied mu), roll and pitch held level, and its command is the body force
+#     vector (forces scaled by its ~4x weight) plus rates. Its yaw comes from the tilted rotors, so the yaw rate gain
+#     is back up to 20. Its push is sized from the reference force: sized from the plan's, a bounce's impact force made a
+#     big push right as the pad left the wall, and launched it along the wall (0.25 m/s drawing). Damping its velocity into
+#     the wall in contact (CONTACT_NORMAL_VELOCITY_WEIGHT 1/0.01^2) made that drawing worse (pad off the wall 42% vs 30%,
+#     hold force error 0.69 vs 0.19 N): the bounce there comes from the model, which above ~0.15 m/s predicts ~3 N with
+#     the pad skimming just off the wall. Its rate commands' change tolerance is 10 (the quad's 30 let the plan undo the
+#     friction's twist on the 1.2 m rod in full every step and flip back: 0.08 m/s drawing, rotor jump median 16 -> 10
+#     rad/s per step, pad error the same; an Fx change tolerance of 50 on top didn't calm the rotors and cost pad error).
+#     Push margin 1.5: at 3 the push (3x the friction, straight to the body force) overshot every slide and switched off
+#     and on at 2-4 Hz; at 1.5 the rotor jump went 10.4 -> 6.0 rad/s per step (p95 37 -> 17), pad RMS 4.4 -> 4.8 mm.
 DRONE_SETTINGS = dict(
     quad=dict(),
     fa_hexa=dict(
         POSITION_WEIGHT=1 / 0.01**2,
-        ROD_YAW_WEIGHT=1 / (0.008 / 3)**2,
+        ROD_YAW_WEIGHT=1 / (0.05 / 3)**2,
         ROD_PITCH_WEIGHT=1 / (0.1 / 3)**2,
-        ATTITUDE_WEIGHT=1 / 0.01**2,
-        PUSH_MARGIN=3.0,
+        ATTITUDE_WEIGHT=1 / 0.05**2,
+        BODY_TRACKING=True,
+        PUSH_MARGIN=1.5,
+        PUSH_FORCE_REFERENCE_ONLY=True,
         COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
-        COMMAND_CHANGE_TOLERANCE=np.array([100.0, 100.0, 100.0, 30.0, 30.0, 30.0]),
+        COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 10.0, 10.0, 10.0]),
         COMMAND_CHANGE_LIMIT=np.array([2000.0, 2000.0, 2000.0, 300.0, 300.0, 300.0]),
         COMMAND_TRUST_REGION=np.array([20.0, 20.0, 20.0, 2.0, 2.0, 2.0]),
         INNER_LOOP_RATE_GAIN=(20.0, 20.0, 20.0)),
@@ -368,11 +393,22 @@ def terminal_cost_factor(A_last, B_last, input_weights):
 #   attitude: against the nominal plan's attitude (no attitude reference exists), so only changes to it cost
 #   angular velocity: against zero;   history: changes only (their weight is a token)
 #In contact (sigma), the wall-normal position and velocity are dropped, like in the tracking costs.
+def body_reference(n, pad_offset):
+    #The COM -> pad vector (world frame) with the drone level and its rod (body x) pointing into the wall: the COM
+    #reference is the pad reference minus this (BODY_TRACKING)
+    into_wall = -np.asarray(n, dtype=float)
+    yaw = np.arctan2(into_wall[1], into_wall[0])
+    c, s = np.cos(yaw), np.sin(yaw)
+    return np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]]) @ np.asarray(pad_offset, dtype=float)
+
+
 def terminal_error(nominal_state, reference_trajectory, sigma, n, pad_offset, N):
     x = nominal_state[N]
-    R = quat_to_rot_matrix_np(x[6:10])
     projection = np.eye(3) - sigma * np.outer(n, n)
-    com_reference = reference_trajectory["pad_position"][N] - R @ np.asarray(pad_offset, dtype=float)
+    if BODY_TRACKING:
+        com_reference = reference_trajectory["pad_position"][N] - body_reference(n, pad_offset)
+    else:
+        com_reference = reference_trajectory["pad_position"][N] - quat_to_rot_matrix_np(x[6:10]) @ np.asarray(pad_offset, dtype=float)
 
     S = np.eye(STATE_SIZE - 1)
     S[0:3, 0:3] = projection
@@ -423,10 +459,32 @@ def quat_to_rot_matrix_batch(q):
 #F = R (axes T) + m g and the force row's gradients follow from that; the swing row is the same with the allocation's
 #moment rows.
 #params: k_f, mass, gravity, mu, mixer (quad), allocation, planar, pad_offset from the model.
+def push_steps_and_targets(nominal_output, reference_trajectory, contact_sigma, n, params, N):
+    #The steps that push: in contact, the reference wants the pad moving, and the plan has it moving slower. Returns
+    #those steps (m,), the wanted slide direction (m, 3), the push's scale (m,) and the target force PUSH_MARGIN mu F_n (m,)
+    in_plane = np.eye(3) - np.outer(n, n)
+    outputs = np.asarray(nominal_output[:N], dtype=float)
+    position_error = reference_trajectory["pad_position"][:N] - outputs[:, 3:6]
+    wanted_velocity = (reference_trajectory["pad_velocity"][:N] + position_error / CATCH_UP_TIME) @ in_plane.T
+    wanted_speed = np.linalg.norm(wanted_velocity, axis=1)
+    steps = np.flatnonzero((np.asarray(contact_sigma[:N]) >= 0.5) & (wanted_speed >= SLIDE_MIN_SPEED))
+    direction = wanted_velocity[steps] / wanted_speed[steps, None]
+    scale = np.clip(1.0 - np.einsum("mi,mi->m", direction, outputs[steps, 6:9]) / wanted_speed[steps], 0.0, 1.0)
+    keep = scale > 0.0
+    steps, direction, scale = steps[keep], direction[keep], scale[keep]
+    reference_force = np.asarray(reference_trajectory["normal_force"][:N])[steps]
+    if PUSH_FORCE_REFERENCE_ONLY:
+        normal_force = reference_force
+    else:
+        normal_force = np.maximum(outputs[steps, 0], 0.0)
+        if PUSH_FORCE_FROM_REFERENCE:
+            normal_force = np.maximum(normal_force, reference_force)
+    return steps, direction, scale, PUSH_MARGIN * params["mu"] * normal_force
+
+
 def stuck_push_arrays(nominal_state, nominal_input, nominal_output, reference_trajectory, contact_sigma, n, params, N):
     #All horizon steps at once. Returns the push steps (m,), and for each one the force and swing rows' attitude
     #gradients (m, 2, 3), input gradients (m, 2, M) and constants (m, 2), and the push's scale (m,)
-    in_plane = np.eye(3) - np.outer(n, n)
     weight = np.array([0.0, 0.0, -params["mass"] * params["gravity"]])
     k_f, mixer = params["k_f"], np.asarray(params["mixer"], dtype=float)
     pad_offset = np.asarray(params["pad_offset"], dtype=float)            # COM -> pad center, body frame
@@ -442,16 +500,8 @@ def stuck_push_arrays(nominal_state, nominal_input, nominal_output, reference_tr
         force_axes = np.asarray(params["allocation"], dtype=float)[0:3]                      # (3, M), body frame
         moment_per_thrust = np.asarray(params["allocation"], dtype=float)[3:6] - cross_rows(pad_offset, force_axes.T).T
 
-    #The steps that push: in contact, the reference wants the pad moving, and the plan has it moving slower
-    outputs = np.asarray(nominal_output[:N], dtype=float)
-    position_error = reference_trajectory["pad_position"][:N] - outputs[:, 3:6]
-    wanted_velocity = (reference_trajectory["pad_velocity"][:N] + position_error / CATCH_UP_TIME) @ in_plane.T
-    wanted_speed = np.linalg.norm(wanted_velocity, axis=1)
-    steps = np.flatnonzero((np.asarray(contact_sigma[:N]) >= 0.5) & (wanted_speed >= SLIDE_MIN_SPEED))
-    direction = wanted_velocity[steps] / wanted_speed[steps, None]
-    scale = np.clip(1.0 - np.einsum("mi,mi->m", direction, outputs[steps, 6:9]) / wanted_speed[steps], 0.0, 1.0)
-    keep = scale > 0.0
-    steps, direction, scale = steps[keep], direction[keep], scale[keep]
+    steps, direction, scale, target = push_steps_and_targets(nominal_output, reference_trajectory, contact_sigma, n,
+                                                             params, N)
     if len(steps) == 0:
         return steps, np.zeros((0, 2, 3)), np.zeros((0, 2, NUM_ROTORS)), np.zeros((0, 2)), scale
 
@@ -460,10 +510,6 @@ def stuck_push_arrays(nominal_state, nominal_input, nominal_output, reference_tr
     omega = np.asarray(nominal_input, dtype=float)[steps]
     thrusts = k_f * omega ** 2
     thrust_per_speed = 2 * k_f * omega
-    normal_force = np.maximum(outputs[steps, 0], 0.0)
-    if PUSH_FORCE_FROM_REFERENCE:
-        normal_force = np.maximum(normal_force, np.asarray(reference_trajectory["normal_force"][:N])[steps])
-    target = PUSH_MARGIN * params["mu"] * normal_force
 
     #Force row: the applied force (thrust + gravity) along the slide direction, minus the target, and its gradients
     #(see applied_force_row)
@@ -508,32 +554,21 @@ def applied_force_row(b3, omega, direction, params):
             direction @ (thrust * b3 + weight))
 
 
-#The same for tilted rotors, each pushing along its own axis (allocation rows 0-2):
-#   value = direction . (R axes T + m g),   d/d(omega) = (direction . R axes) 2 k_f omega,   d/d(dtheta) = (R axes T) x direction
-def applied_force_row_tilted(R, omega, direction, params):
-    axes = np.asarray(params["allocation"], dtype=float)[0:3]
-    force = R @ (axes @ (params["k_f"] * omega ** 2))
-    weight = np.array([0.0, 0.0, -params["mass"] * params["gravity"]])
-    return cross3(force, direction), (direction @ R @ axes) * 2 * params["k_f"] * omega, direction @ (force + weight)
-
-
 #Pull-off rows at the steps where the reference says no contact, the reference pad is moving away from the wall
 #(a release, not an approach: during the approach the reference moves toward the wall or holds at the standoff, and
 #pulling off there would delay the first touch), and the plan has the pad touching (gate >= 0.5):
 #the applied force away from the wall, minus PULL_OFF_FORCE, scaled by the gate (so it fades as the pad leaves).
 #Returns (k, g_theta (3,), g_u (M,), constant, scale) per step.
+def release_steps(reference_trajectory, contact_gate, n, N):
+    return [k for k in range(N) if reference_trajectory["contact_flag"][k] < 0.5
+            and n @ reference_trajectory["pad_velocity"][k] > 0.0 and contact_gate[k] >= 0.5]
+
+
 def pull_off_rows(nominal_state, nominal_input, reference_trajectory, contact_gate, n, params, N):
     rows = []
-    for k in range(N):
-        releasing = (reference_trajectory["contact_flag"][k] < 0.5
-                     and n @ reference_trajectory["pad_velocity"][k] > 0.0)
-        if not releasing or contact_gate[k] < 0.5:
-            continue
+    for k in release_steps(reference_trajectory, contact_gate, n, N):
         R = quat_to_rot_matrix_np(nominal_state[k][6:10])
-        if params["planar"]:
-            g_theta, g_u, value = applied_force_row(R[:, 2], nominal_input[k], n, params)
-        else:
-            g_theta, g_u, value = applied_force_row_tilted(R, nominal_input[k], n, params)
+        g_theta, g_u, value = applied_force_row(R[:, 2], nominal_input[k], n, params)
         rows.append((k, g_theta, g_u, value - PULL_OFF_FORCE, contact_gate[k]))
     return rows
 
@@ -757,8 +792,25 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
         rows[:, 6:9] += g_theta
         return rows
 
-    push_steps, push_theta, push_u, push_constants, push_scale = stuck_push_arrays(
-        nominal_state, effective_input, nominal_output, reference_trajectory, contact_sigma, n, model_params, N)
+    if not model_params["planar"]:
+        #Fully actuated: one row per push step, on the commanded body force: its world-frame part along the slide
+        #direction, plus gravity's, minus the target. No attitude terms and no swing row: the drone pushes sideways
+        #directly (the quad's rows below, which work through the attitude, made the hexa's plans jump when a slide began)
+        push_steps, direction, push_scale, target = push_steps_and_targets(nominal_output, reference_trajectory,
+                                                                           contact_sigma, n, model_params, N)
+        if len(push_steps):
+            R = quat_to_rot_matrix_batch(np.asarray(nominal_state, dtype=float)[push_steps, 6:10])
+            along = np.einsum("mi,mij->mj", direction, R)                    # body-frame force -> along the slide
+            gravity = -model_params["mass"] * model_params["gravity"] * direction[:, 2]
+            rows = np.zeros((len(push_steps), STAGE_WIDTH))
+            rows[:, DU.start:DU.start + 3] = along
+            constants = np.einsum("mj,mj->m", along, nominal_input[push_steps, 0:3]) + gravity - target
+            qp.cost(push_steps, rows, constants, PUSH_WEIGHT * push_scale)
+            print(f"  push active at {len(push_steps)} of {N} steps (mean scale {push_scale.mean():.2f})")
+        push_steps = []
+    else:
+        push_steps, push_theta, push_u, push_constants, push_scale = stuck_push_arrays(
+            nominal_state, effective_input, nominal_output, reference_trajectory, contact_sigma, n, model_params, N)
     if len(push_steps):
         #Two rows per push step: force, swing
         steps = np.repeat(push_steps, 2)
@@ -766,7 +818,22 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
                 PUSH_WEIGHT * np.repeat(push_scale, 2))
         print(f"  push active at {len(push_steps)} of {N} steps (mean scale {push_scale.mean():.2f})")
 
-    pull_rows = pull_off_rows(nominal_state, effective_input, reference_trajectory, contact_gate, n, model_params, N)
+    if not model_params["planar"]:
+        #Fully actuated: like the push, one row on the commanded body force, its part away from the wall (plus
+        #gravity's) minus PULL_OFF_FORCE, with no attitude terms
+        pull_steps = np.array(release_steps(reference_trajectory, contact_gate, n, N), dtype=int)
+        if len(pull_steps):
+            R = quat_to_rot_matrix_batch(np.asarray(nominal_state, dtype=float)[pull_steps, 6:10])
+            away = np.einsum("i,mij->mj", n, R)                               # body-frame force -> away from the wall
+            rows = np.zeros((len(pull_steps), STAGE_WIDTH))
+            rows[:, DU.start:DU.start + 3] = away
+            constants = (np.einsum("mj,mj->m", away, nominal_input[pull_steps, 0:3])
+                         - model_params["mass"] * model_params["gravity"] * n[2] - PULL_OFF_FORCE)
+            qp.cost(pull_steps, rows, constants, PUSH_WEIGHT * contact_gate[pull_steps])
+            print(f"  pull-off active at {len(pull_steps)} of {N} steps")
+        pull_rows = []
+    else:
+        pull_rows = pull_off_rows(nominal_state, effective_input, reference_trajectory, contact_gate, n, model_params, N)
     if pull_rows:
         steps = np.array([row[0] for row in pull_rows])
         qp.cost(steps, wrench_rows(steps, np.array([row[1] for row in pull_rows]), np.array([row[2] for row in pull_rows])),
@@ -776,13 +843,28 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
 
     # ---------------- State and output costs (k = 1..N) ----------------
 
-    #Pad position and velocity errors, projected into the wall plane during contact (removes the normal direction)
+    #Position and velocity errors, projected into the wall plane during contact (removes the normal direction): of the
+    #pad (outputs 3:9), or with BODY_TRACKING of the COM (states, dx 0:6) against the pad reference moved to the COM
     projection = np.eye(3) - contact_sigma[later_steps, None, None] * np.outer(n, n)          # (N, 3, 3)
-    for output_indices, reference_key, weight in [(slice(3, 6), "pad_position", POSITION_WEIGHT),
-                                                  (slice(6, 9), "pad_velocity", VELOCITY_WEIGHT)]:
-        error = y_nominal[later_steps, output_indices] - reference_trajectory[reference_key][1:N + 1]
-        qp.cost(np.repeat(later_steps, 3), projection @ outputs[later_steps, output_indices],
-                np.einsum("kij,kj->ki", projection, error), weight)
+    if BODY_TRACKING:
+        rows = one_hot_rows(DX, np.tile(np.eye(18)[0:6], (N, 1, 1)))                           # (N, 6, stage)
+        tracked = np.array([nominal_state[k][0:6] for k in later_steps])
+        offsets = (body_reference(n, model_params["pad_offset"]), np.zeros(3))
+    else:
+        rows = outputs[later_steps, 3:9]
+        tracked = y_nominal[later_steps, 3:9]
+        offsets = (np.zeros(3), np.zeros(3))
+    for part, reference_key, weight, offset in [(slice(0, 3), "pad_position", POSITION_WEIGHT, offsets[0]),
+                                                (slice(3, 6), "pad_velocity", VELOCITY_WEIGHT, offsets[1])]:
+        error = tracked[:, part] - (reference_trajectory[reference_key][1:N + 1] - offset)
+        qp.cost(np.repeat(later_steps, 3), projection @ rows[:, part], np.einsum("kij,kj->ki", projection, error), weight)
+
+    #Velocity into or out of the wall while the reference is in contact
+    in_contact = np.asarray(reference_trajectory["contact_flag"][1:N + 1]) > 0.5
+    if CONTACT_NORMAL_VELOCITY_WEIGHT > 0 and in_contact.any():
+        normal_error = (tracked[in_contact, 3:6] - reference_trajectory["pad_velocity"][1:N + 1][in_contact]) @ n
+        qp.cost(later_steps[in_contact], np.einsum("j,kjs->ks", n, rows[in_contact, 3:6]), normal_error,
+                CONTACT_NORMAL_VELOCITY_WEIGHT)
 
     #Rod orientation error: the rod direction's components along the wall (yaw) and up the wall (pitch),
     #both zero when the rod points straight into the wall

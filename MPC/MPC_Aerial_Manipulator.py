@@ -50,13 +50,13 @@ warnings.filterwarnings("ignore", message=".*np.chararray.*")
 
 #==================================== SETTINGS ====================================
 
-RUN_NAME = "FA_draw_slow_push1.5"
+RUN_NAME = "FA_sweep3_refpushoff_line_vertical_1234"
 
 #None = a random seed (printed and saved, so the run can be repeated)
 SEED = 1234
 
 #Reference trajectory: "push", "line_horizontal", "line_vertical", "circle", or "drawn" (the path in DRAWN_PATH)
-SCENARIO = "drawn"
+SCENARIO = "line_vertical"
 
 #For "drawn": the .json saved by draw_trajectory.html (relative to this folder, or a full path)
 DRAWN_PATH = "drawn_path.json"
@@ -65,7 +65,7 @@ DRAWN_PATH = "drawn_path.json"
 PUSH_FORCE = 3.0
 
 #Environment (drawn from these ranges with the seed)
-WIND_RANGE = (0.0, 0.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
+WIND_RANGE = (0.5, 3.0)             #m/s, constant horizontal wind in a random direction (the model was trained on 0-5)
 WALL_YAW_RANGE = (-np.pi / 6, np.pi / 6)    #rad, the wall's rotation about the vertical
 #MuJoCo's friction coefficient (pad and wall). The model was trained at 0.4; change it only to test the controller on a
 #wall the model doesn't know (e.g. 0.25 / 0.6)

@@ -16,7 +16,7 @@ from pathlib import Path
 
 #---------------------------------- Sweep settings ----------------------------------------
 RUN_FILE = "MPC_Aerial_Manipulator.py"                 # the run file to sweep (its other settings are used as they are)
-NAME_PREFIX = "FA_sweep2"                 # run names are <prefix>_<scenario>_<seed>
+NAME_PREFIX = "FA_sweep4"                 # run names are <prefix>_<scenario>_<seed>
 SCENARIOS = ["push", "line_vertical", "line_horizontal", "circle"]
 SEEDS = [7, 42, 1234]
 #Extra run-file settings for every run of the sweep: name -> Python expression, written as NAME = expression

@@ -159,15 +159,16 @@ PULL_OFF_FORCE  = 0.2           # N, away from the wall
 #     the tight attitude weights that stopped that made contact chatter). Rod/attitude tolerances a third of the quad's,
 #     position 1 cm, push margin 3 (with the implied mu), roll and pitch held level, and its command is the body force
 #     vector (forces scaled by its ~4x weight) plus rates. Its yaw comes from the tilted rotors, so the yaw rate gain
-#     is back up to 20. Its push is sized from the reference force: sized from the plan's, a bounce's impact force made a
-#     big push right as the pad left the wall, and launched it along the wall (0.25 m/s drawing). Damping its velocity into
-#     the wall in contact (CONTACT_NORMAL_VELOCITY_WEIGHT 1/0.01^2) made that drawing worse (pad off the wall 42% vs 30%,
-#     hold force error 0.69 vs 0.19 N): the bounce there comes from the model, which above ~0.15 m/s predicts ~3 N with
-#     the pad skimming just off the wall. Its rate commands' change tolerance is 10 (the quad's 30 let the plan undo the
-#     friction's twist on the 1.2 m rod in full every step and flip back: 0.08 m/s drawing, rotor jump median 16 -> 10
-#     rad/s per step, pad error the same; an Fx change tolerance of 50 on top didn't calm the rotors and cost pad error).
-#     Push margin 1.5: at 3 the push (3x the friction, straight to the body force) overshot every slide and switched off
-#     and on at 2-4 Hz; at 1.5 the rotor jump went 10.4 -> 6.0 rad/s per step (p95 37 -> 17), pad RMS 4.4 -> 4.8 mm.
+#     is back up to 20. Neither sizing its push from the reference force alone (PUSH_FORCE_REFERENCE_ONLY) nor damping
+#     its velocity into the wall in contact (CONTACT_NORMAL_VELOCITY_WEIGHT 1/0.01^2) fixed the bouncing on a 0.25 m/s
+#     drawing: that comes from the model, which above ~0.15 m/s predicts ~3 N with the pad skimming just off the wall.
+#     The damping made it worse (pad off the wall 42% vs 30%); the reference-only push left the pad stuck for 25% of
+#     vertical 1234's slide (9.1 mm RMS, vs 4.4 without), as the normal force ran above the reference.
+#     Its rate commands' change tolerance is 10: the quad's 30 let the plan undo the friction's twist on the 1.2 m rod in
+#     full every step and flip back (0.08 m/s drawing: rotor jump median 16 -> 10 rad/s per step, pad error the same; an
+#     Fx change tolerance of 50 on top didn't calm the rotors and cost pad error).
+#     Push margin 3: at 1.5 the 0.08 m/s drawing's rotors were calmer (rotor jump 10.4 -> 6.0 rad/s per step), but in
+#     the sweep the circles' pads stuck mid-circle (circle 7: stopped 0.3 s, 86 mm behind, then broke loose at 0.7 m/s).
 DRONE_SETTINGS = dict(
     quad=dict(),
     fa_hexa=dict(
@@ -176,8 +177,7 @@ DRONE_SETTINGS = dict(
         ROD_PITCH_WEIGHT=1 / (0.1 / 3)**2,
         ATTITUDE_WEIGHT=1 / 0.05**2,
         BODY_TRACKING=True,
-        PUSH_MARGIN=1.5,
-        PUSH_FORCE_REFERENCE_ONLY=True,
+        PUSH_MARGIN=3.0,
         COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
         COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 10.0, 10.0, 10.0]),
         COMMAND_CHANGE_LIMIT=np.array([2000.0, 2000.0, 2000.0, 300.0, 300.0, 300.0]),

@@ -1,0 +1,4 @@
+  File "/home/ari/Desktop/Drone_FA_MPC_GNS/GNS/isaac_drone_backend.py", line 69
+    >>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
+              ^
+SyntaxError: invalid decimal literal

@@ -16,8 +16,8 @@ from pathlib import Path
 
 #---------------------------------- Sweep settings ----------------------------------------
 RUN_FILE = "MPC_Aerial_Manipulator.py"     # the run file to sweep (its other settings are used as they are)
-NAME_PREFIX = "FA_sweep5"                 # run names are <prefix>_<scenario>_<seed>
-SCENARIOS = ["push", "line_vertical", "line_horizontal", "circle"]
+NAME_PREFIX = "FA_swing1"                 # run names are <prefix>_<scenario>_<seed>
+SCENARIOS = ["line_vertical", "line_horizontal", "circle"]   # swing row test: compare with FA_sweep5
 SEEDS = [7, 42, 1234]
 #Extra run-file settings for every run of the sweep: name -> Python expression, written as NAME = expression
 OVERRIDES = {
@@ -25,6 +25,7 @@ OVERRIDES = {
     "PUSH_FORCE": "3.0",
     "WIND_RANGE": "(0.5, 3.0)",           # the first FA sweep's wind: seeds 7 / 42 / 1234 get 0.69 / 1.44 / 0.98 m/s
     "UPDATE_DEADLINE": "None",            # timing doesn't mix into the tuning results
+    "SWING_TOLERANCE": "1.0",             # N at the pad; FA_sweep5 had no swing row
 }
 SKIP_DONE = True                          # skip runs whose results are already in MPC_runs (to resume a sweep)
 

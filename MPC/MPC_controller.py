@@ -130,7 +130,8 @@ TOUCH_SPEED   = 0.02            # m/s, allowed speed into the wall at contact
 #(mu is the friction the MPC plans with). The push fades out as the planned speed reaches the wanted speed.
 #"At the pad" means the sideways force comes with the torque that keeps the body from swinging around the pad,
 #so the push and the rod orientation cost ask for the same thing instead of fighting (see stuck_push_arrays).
-PUSH_WEIGHT     = 1 / 0.1**2    # 0.1 N, for both the push force and the swing (as a force at the pad)
+PUSH_WEIGHT     = 1 / 0.1**2    # 0.1 N, for the push force
+SWING_WEIGHT    = 1 / 0.1**2    # 0.1 N, for the swing (as a force at the pad)
 PUSH_MARGIN     = 2.0           # over the friction limit: the push is one cost among several, so the drone delivers
                                 # less than the target. Tuned with the learned mu: with the implied mu (model.friction_mu
                                 # now) it needs scaling by learned / implied for the same push (TODO quad)
@@ -170,6 +171,9 @@ PULL_OFF_FORCE  = 0.2           # N, away from the wall
 #     body forces at the first touch (Fz 42-78 N); 20 is in between (an Fx change tolerance of 50 didn't calm the rotors).
 #     Push margin 3: at 1.5 the 0.08 m/s drawing's rotors were calmer (rotor jump 10.4 -> 6.0 rad/s per step), but in
 #     the sweep the circles' pads stuck mid-circle (circle 7: stopped 0.3 s, 86 mm behind, then broke loose at 0.7 m/s).
+#     Swing row: its push used to be the body-force row alone (both of the quad's rows, through the attitude, made its
+#     plans jump when a slide began). The swing row is back on its own, with a looser tolerance (1 N at the pad) than
+#     the force row's 0.1 N, so a sideways push comes with the yaw torque that keeps the rod from swinging (testing).
 DRONE_SETTINGS = dict(
     quad=dict(),
     fa_hexa=dict(
@@ -179,6 +183,7 @@ DRONE_SETTINGS = dict(
         ATTITUDE_WEIGHT=1 / 0.05**2,
         BODY_TRACKING=True,
         PUSH_MARGIN=3.0,
+        SWING_WEIGHT=1 / 1.0**2,
         COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
         COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 20.0, 20.0, 20.0]),
         COMMAND_CHANGE_LIMIT=np.array([2000.0, 2000.0, 2000.0, 300.0, 300.0, 300.0]),
@@ -794,9 +799,9 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
         return rows
 
     if not model_params["planar"]:
-        #Fully actuated: one row per push step, on the commanded body force: its world-frame part along the slide
-        #direction, plus gravity's, minus the target. No attitude terms and no swing row: the drone pushes sideways
-        #directly (the quad's rows below, which work through the attitude, made the hexa's plans jump when a slide began)
+        #Fully actuated: the force row is on the commanded body force: its world-frame part along the slide direction,
+        #plus gravity's, minus the target, with no attitude terms (the quad's force row, through the attitude, made the
+        #hexa's plans jump when a slide began)
         push_steps, direction, push_scale, target = push_steps_and_targets(nominal_output, reference_trajectory,
                                                                            contact_sigma, n, model_params, N)
         if len(push_steps):
@@ -808,6 +813,16 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
             constants = np.einsum("mj,mj->m", along, nominal_input[push_steps, 0:3]) + gravity - target
             qp.cost(push_steps, rows, constants, PUSH_WEIGHT * push_scale)
             print(f"  push active at {len(push_steps)} of {N} steps (mean scale {push_scale.mean():.2f})")
+
+            #Swing row, as the quad's: the applied wrench's moment about the pad, about the axis the push would swing
+            #the body around, toward 0. It acts through the rotors and attitude, so a sideways push comes with the yaw
+            #torque (an up/down push, the pitch torque) that sends the force into the pad instead of swinging the rod
+            if SWING_WEIGHT > 0:
+                swing_steps, swing_theta, swing_u, swing_constants, swing_scale = stuck_push_arrays(
+                    nominal_state, effective_input, nominal_output, reference_trajectory, contact_sigma, n,
+                    model_params, N)
+                qp.cost(swing_steps, wrench_rows(swing_steps, swing_theta[:, 1], swing_u[:, 1]), swing_constants[:, 1],
+                        SWING_WEIGHT * swing_scale)
         push_steps = []
     else:
         push_steps, push_theta, push_u, push_constants, push_scale = stuck_push_arrays(
@@ -816,7 +831,7 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
         #Two rows per push step: force, swing
         steps = np.repeat(push_steps, 2)
         qp.cost(steps, wrench_rows(steps, push_theta.reshape(-1, 3), push_u.reshape(-1, NUM_ROTORS)), push_constants.ravel(),
-                PUSH_WEIGHT * np.repeat(push_scale, 2))
+                np.tile([PUSH_WEIGHT, SWING_WEIGHT], len(push_steps)) * np.repeat(push_scale, 2))
         print(f"  push active at {len(push_steps)} of {N} steps (mean scale {push_scale.mean():.2f})")
 
     if not model_params["planar"]:

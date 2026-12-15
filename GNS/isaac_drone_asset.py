@@ -22,7 +22,7 @@ quick look without the PhysX schemas:
 import os
 
 import numpy as np
-from pxr import Gf, Usd, UsdGeom, UsdPhysics, UsdShade
+from pxr import Gf, Sdf, Usd, UsdGeom, UsdPhysics, UsdShade
 
 from drone_config import build_drone_graph
 
@@ -95,6 +95,12 @@ def bind_physics_material(prim, mat):
     UsdShade.MaterialBindingAPI.Apply(prim).Bind(mat, UsdShade.Tokens.weakerThanDescendants, "physics")
 
 
+def set_mujoco_contact(prim, solref):
+    """MuJoCo's contact stiffness (time constant, damping ratio) on a collider. Newton's MuJoCo Warp solver reads it;
+    PhysX ignores it."""
+    prim.CreateAttribute("mjc:solref", Sdf.ValueTypeNames.Float2).Set(Gf.Vec2f(*(float(x) for x in solref)))
+
+
 def set_collision_offsets(prim, contact_offset, rest_offset):
     if PhysxSchema is not None:
         api = PhysxSchema.PhysxCollisionAPI.Apply(prim)
@@ -102,8 +108,9 @@ def set_collision_offsets(prim, contact_offset, rest_offset):
         api.CreateRestOffsetAttr(float(rest_offset))
 
 
-def define_drone(stage, path, cfg, mu):
-    """Writes the drone under `path` (body frame = the MuJoCo/mocap body frame)."""
+def define_drone(stage, path, cfg, mu, solref=None):
+    """Writes the drone under `path` (body frame = the MuJoCo/mocap body frame). solref: the pad spheres' MuJoCo
+    contact stiffness (Newton backend)."""
     root = UsdGeom.Xform.Define(stage, path).GetPrim()
 
     # ---- rigid body + the MuJoCo-computed mass properties ----
@@ -161,18 +168,42 @@ def define_drone(stage, path, cfg, mu):
         UsdPhysics.CollisionAPI.Apply(s.GetPrim())
         set_collision_offsets(s.GetPrim(), 0.002, 0.0)
         bind_physics_material(s.GetPrim(), mat)
+        if solref is not None:
+            set_mujoco_contact(s.GetPrim(), solref)
     return root
 
 
-def write_drone_usd(cfg, mu, out_path):
-    """Standalone .usda with the drone as its default prim (/Drone)."""
+def _new_stage(out_path):
     if os.path.exists(out_path):
         os.remove(out_path)
     stage = Usd.Stage.CreateNew(out_path)
     UsdGeom.SetStageUpAxis(stage, UsdGeom.Tokens.z)
     UsdGeom.SetStageMetersPerUnit(stage, 1.0)
     UsdPhysics.SetStageKilogramsPerUnit(stage, 1.0)
-    root = define_drone(stage, "/Drone", cfg, mu)
+    return stage
+
+
+def write_wall_usd(half_size, mu, solref, out_path):
+    """Standalone .usda with a kinematic box wall (/Wall), half sizes half_size, its local x the wall normal."""
+    stage = _new_stage(out_path)
+    root = UsdGeom.Xform.Define(stage, "/Wall").GetPrim()
+    UsdPhysics.RigidBodyAPI.Apply(root).CreateKinematicEnabledAttr(True)
+    box = UsdGeom.Cube.Define(stage, "/Wall/box")
+    box.CreateSizeAttr(2.0)
+    _place(box.GetPrim(), (0.0, 0.0, 0.0), scale=half_size)
+    _color(box, (0.7, 0.6, 0.5))
+    UsdPhysics.CollisionAPI.Apply(box.GetPrim())
+    bind_physics_material(box.GetPrim(), physics_material(stage, "/Wall/materials/wall", mu))
+    set_mujoco_contact(box.GetPrim(), solref)
+    stage.SetDefaultPrim(root)
+    stage.GetRootLayer().Save()
+    return out_path
+
+
+def write_drone_usd(cfg, mu, out_path, solref=None):
+    """Standalone .usda with the drone as its default prim (/Drone)."""
+    stage = _new_stage(out_path)
+    root = define_drone(stage, "/Drone", cfg, mu, solref)
     stage.SetDefaultPrim(root)
     stage.GetRootLayer().Save()
     return out_path

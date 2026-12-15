@@ -1,0 +1,107 @@
+/home/ari/ws/IsaacLab3/source/isaaclab_newton/isaaclab_newton/cloner/newton_clone_utils.py:138: FutureWarning: Newton shape color replacement is enabled; this workaround will be deprecated in a future release.
+  replace_newton_builder_shape_colors(builder, stage)
+[INFO]: Dispatching MODEL_INIT callbacks
+[INFO]: Finalizing model on device: cuda:0
+Finalize builder took: Last: 0.018907 s, Mean: 0.018907 s, Std: 0.000000 s, N: 1
+[INFO]: Dispatching PHYSICS_READY callbacks
+[INFO]: Adding contact sensor for ['/World/Env_.*/Drone/pad.*'] with filter ['/World/Env_.*/Wall']
+Contact sensor construction took: Last: 0.002805 s, Mean: 0.002805 s, Std: 0.000000 s, N: 1
+[INFO]: Contact sensor initialized with 9 sensors.
+[INFO]: Creating buffers for contact sensor data with num_envs: 1, num_sensors: 9, num_filter_objects: 1, history_length: 0, generate_force_matrix: True, track_contact_points: False, track_air_time: False, track_pose: False, device: cuda:0
+[INFO]: Creating buffers for contact sensor data with num_envs: 1, num_sensors: 9, num_filter_objects: 1, history_length: 0, generate_force_matrix: True, track_contact_points: False, track_air_time: False, track_pose: False, device: cuda:0
+Initialize solver took: Last: 0.928833 s, Mean: 0.928833 s, Std: 0.000000 s, N: 1
+CUDA graph took: Last: 0.236303 s, Mean: 0.236303 s, Std: 0.000000 s, N: 1
+traj 200: slide      T=845  147.0s
+traj 201: push       T=352  60.9s
+traj 202: slide      T=1125  194.2s
+traj 203: slide      T=611  106.2s
+traj 204: arc        T=494  86.1s
+traj 205: slide      T=650  113.6s
+traj 206: hover_near T=383  66.5s
+traj 207: arc        T=603  105.1s
+traj 208: slide      T=1070  186.0s
+traj 209: slide      T=424  74.0s
+traj 210: slide      T=700  121.6s
+traj 211: tap        T=327  56.3s
+traj 212: arc        T=751  130.5s
+traj 213: arc        T=574  100.3s
+traj 214: arc        T=521  89.9s
+traj 215: arc        T=1087  189.1s
+traj 216: hover_near T=334  61.7s
+traj 217: push       T=478  85.4s
+traj 218: hover_near T=413  71.3s
+traj 219: push       T=407  70.5s
+traj 220: tap        T=338  58.8s
+traj 221: push       T=387  67.2s
+traj 222: hover_near T=462  79.8s
+traj 223: slide      T=694  120.4s
+traj 224: arc        T=1161  203.8s
+traj 225: tap        T=258  45.5s
+traj 226: hover_near T=437  75.9s
+traj 227: arc        T=468  81.6s
+traj 228: push       T=1155  199.6s
+traj 229: free       T=463  80.9s
+traj 230: push       T=407  71.0s
+traj 231: hover_near T=485  86.0s
+traj 232: slide      T=490  87.0s
+traj 233: hover_near T=406  71.1s
+traj 234: tap        T=224  39.0s
+traj 235: slide      T=715  125.4s
+traj 236: hover_near T=382  66.2s
+traj 237: push       T=563  98.1s
+traj 238: tap        T=250  43.0s
+traj 239: push       T=824  143.6s
+traj 240: tap        T=250  43.3s
+traj 241: arc        T=1793  311.0s
+traj 242: slide      T=517  89.7s
+traj 243: slide      T=1159  201.0s
+traj 244: push       T=411  71.2s
+traj 245: push       T=393  68.2s
+traj 246: slide      T=601  105.5s
+traj 247: arc        T=1244  218.7s
+traj 248: tap        T=208  36.1s
+traj 249: push       T=309  53.8s
+traj 250: push       T=440  78.3s
+traj 251: push       T=646  113.4s
+traj 252: arc        T=692  121.6s
+traj 253: hover_near T=476  84.3s
+traj 254: arc        T=1103  199.9s
+traj 255: hover_near T=348  66.1s
+traj 256: arc        T=610  106.5s
+traj 257: arc        T=1259  219.3s
+traj 258: push       T=391  67.5s
+traj 259: free       T=465  80.5s
+traj 260: hover_near T=349  60.6s
+traj 261: push       T=496  88.7s
+traj 262: hover_near T=473  82.7s
+traj 263: arc        T=948  164.2s
+traj 264: arc        T=641  112.2s
+traj 265: arc        T=841  146.1s
+traj 266: slide      T=771  134.0s
+traj 267: push       T=454  79.9s
+traj 268: slide      T=557  98.4s
+traj 269: push       T=709  122.8s
+traj 270: push       T=623  107.9s
+traj 271: push       T=481  84.5s
+traj 272: push       T=269  46.9s
+traj 273: hover_near T=385  66.5s
+traj 274: slide      T=709  122.9s
+traj 275: push       T=780  135.3s
+traj 276: hover_near T=333  57.6s
+traj 277: arc        T=962  166.0s
+traj 278: free       T=462  80.1s
+traj 279: slide      T=537  93.4s
+traj 280: push       T=417  73.4s
+traj 281: hover_near T=421  73.6s
+traj 282: slide      T=504  88.4s
+traj 283: tap        T=362  63.2s
+traj 284: tap        T=353  61.1s
+traj 285: free       T=353  61.4s
+traj 286: slide      T=742  129.6s
+traj 287: arc        T=560  98.8s
+traj 288: arc        T=815  143.0s
+traj 289: slide      T=889  154.3s
+traj 290: push       T=397  69.1s
+traj 291: tap        T=186  32.3s
+traj 292: slide      T=1044  181.1s
+traj 293: push       T=451  78.4s

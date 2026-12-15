@@ -50,16 +50,16 @@ warnings.filterwarnings("ignore", message=".*np.chararray.*")
 
 #==================================== SETTINGS ====================================
 
-RUN_NAME = "FA_sweep3_refpushoff_line_vertical_1234"
+RUN_NAME = "Fast_Path"
 
 #None = a random seed (printed and saved, so the run can be repeated)
 SEED = 1234
 
 #Reference trajectory: "push", "line_horizontal", "line_vertical", "circle", or "drawn" (the path in DRAWN_PATH)
-SCENARIO = "line_vertical"
+SCENARIO = "drawn"
 
 #For "drawn": the .json saved by draw_trajectory.html (relative to this folder, or a full path)
-DRAWN_PATH = "drawn_path.json"
+DRAWN_PATH = "Fast_Path.json"
 
 #N, reference normal force while in contact (the FA hexa runs used 3.0)
 PUSH_FORCE = 3.0

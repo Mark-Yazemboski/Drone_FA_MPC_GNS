@@ -18,7 +18,7 @@ from plot_training_history import plot_loss_history
 script_dir = os.path.dirname(os.path.abspath(__file__))
 
 # ---------------- data ----------------
-trajectory_folder = os.path.join(script_dir, "data/mj_hexa_20ms")
+trajectory_folder = os.path.join(script_dir, "data/is_hexa_20ms")
 # Fixed split of 500 trajectories: 0-299 training pool, 300-399 validation, 400-499 test.
 # Val and test never change, so every run (and every ablation) is scored on the same
 # data. N_train picks how much of the pool to train on; smaller runs use the first
@@ -102,7 +102,7 @@ settings = DroneTrainSettings(
     best_metric="val_huber",         # checkpoint kept: "val_loss" (MSE), "val_huber", or "pad_err" (pad error after val_horizon)
 )
 
-run_name = "hexa_20ms"
+run_name = "hexa_20ms_Issac"
 model_folder_path = os.path.join(script_dir, "models", run_name)
 save_model_path = os.path.join(model_folder_path, run_name + ".pt")
 

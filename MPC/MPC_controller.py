@@ -164,9 +164,10 @@ PULL_OFF_FORCE  = 0.2           # N, away from the wall
 #     drawing: that comes from the model, which above ~0.15 m/s predicts ~3 N with the pad skimming just off the wall.
 #     The damping made it worse (pad off the wall 42% vs 30%); the reference-only push left the pad stuck for 25% of
 #     vertical 1234's slide (9.1 mm RMS, vs 4.4 without), as the normal force ran above the reference.
-#     Its rate commands' change tolerance is 10: the quad's 30 let the plan undo the friction's twist on the 1.2 m rod in
-#     full every step and flip back (0.08 m/s drawing: rotor jump median 16 -> 10 rad/s per step, pad error the same; an
-#     Fx change tolerance of 50 on top didn't calm the rotors and cost pad error).
+#     Its rate commands' change tolerance: the quad's 30 let the plan undo the friction's twist on the 1.2 m rod in full
+#     every step and flip back. At 10 (12-run sweep) the rotors were ~30% calmer and the circles tracked as well, but holds
+#     tracked worse (push pad RMS 1.3-4.0 -> 3.1-5.3 mm, the rod's twist corrected slower) and horizontal 42 thrashed the
+#     body forces at the first touch (Fz 42-78 N); 20 is in between (an Fx change tolerance of 50 didn't calm the rotors).
 #     Push margin 3: at 1.5 the 0.08 m/s drawing's rotors were calmer (rotor jump 10.4 -> 6.0 rad/s per step), but in
 #     the sweep the circles' pads stuck mid-circle (circle 7: stopped 0.3 s, 86 mm behind, then broke loose at 0.7 m/s).
 DRONE_SETTINGS = dict(
@@ -179,7 +180,7 @@ DRONE_SETTINGS = dict(
         BODY_TRACKING=True,
         PUSH_MARGIN=3.0,
         COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
-        COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 10.0, 10.0, 10.0]),
+        COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 20.0, 20.0, 20.0]),
         COMMAND_CHANGE_LIMIT=np.array([2000.0, 2000.0, 2000.0, 300.0, 300.0, 300.0]),
         COMMAND_TRUST_REGION=np.array([20.0, 20.0, 20.0, 2.0, 2.0, 2.0]),
         INNER_LOOP_RATE_GAIN=(20.0, 20.0, 20.0)),

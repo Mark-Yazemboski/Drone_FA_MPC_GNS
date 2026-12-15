@@ -63,10 +63,7 @@ RUN (inside the Isaac Lab env: source ~/ws/IsaacLab/env_isaaclab/bin/activate)
 """
 
 import math
-<<<<<<< HEAD
 import os
-=======
->>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
 import sys
 
 import numpy as np
@@ -92,49 +89,16 @@ class IsaacDronePlant:
     MAX_CONTACTS = 64
     WALL_RAYS = (10, math.radians(45.0))   # AM-Bench's _NUM_WALL_RAYS, _WALL_RAY_HALF_ANGLE
 
-<<<<<<< HEAD
     def __init__(self, model, cfg_true, gs, asset_path=None):
-=======
-    def __init__(self, model, cfg_true, gs, asset_path="/tmp/isaac_drone.usda"):
->>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         import carb
-        import mujoco
-        import torch
         import isaaclab.sim as sim_utils
         from isaacsim.core.simulation_manager import SimulationManager
         from pxr import Gf, UsdGeom, UsdPhysics
 
-        from drone_config import build_drone_graph
         from isaac_drone_asset import bind_physics_material, physics_material, set_collision_offsets, write_drone_usd
-        from mujoco_drone_backend import Crash, _mat2quat, _quat2mat
 
-        self.torch, self.mujoco = torch, mujoco
-        self.Crash, self._mat2quat, self._quat2mat = Crash, _mat2quat, _quat2mat
-        self.cfg, self.gs = cfg_true, gs
-        self.h = gs.timestep
-
-        # ---- geometry, body frame ----
-        self.c_off = np.asarray(cfg_true.com_offset, dtype=float)
-        self.rotor_r = np.asarray(cfg_true.rotor_pos, dtype=float) - self.c_off
-        a = np.asarray(cfg_true.rotor_axis, dtype=float)
-        self.rotor_a = a / np.linalg.norm(a, axis=1, keepdims=True)
-        g = build_drone_graph(cfg_true, com_relative=False)
-        self.pad_pts = g["rest_nodes"].numpy()[g["pad_indices"]].astype(float)
-        self.n_pad = len(self.pad_pts)
-        self.pad_r = cfg_true.pad_contact_radius
-        self._crash_points(cfg_true)
-
-        # ---- MuJoCo copy of the drone, used only to evaluate its fluid model ----
-        from ambench.disturbance.aerodynamic import apply_ground_effect, apply_near_wall_effect
-        from ambench.robots.robot_cfg import AerodynamicCfg
-        self._amb_ground, self._amb_wall = apply_ground_effect, apply_near_wall_effect
-        self.amb_coeffs = AerodynamicCfg().as_dict(propeller_radius=cfg_true.prop_radius)
-        self.spin_k = np.asarray(cfg_true.spin_dir, dtype=float) * cfg_true.k_m / cfg_true.k_f
-        self.rotor_pos_b = np.asarray(cfg_true.rotor_pos, dtype=float)       # hubs, body origin
-
-        self.mj_model = model
-        self.mj_data = mujoco.MjData(model)
-        self.qfrc_fluid = "qfrc_fluid" if hasattr(self.mj_data, "qfrc_fluid") else "qfrc_passive"
+        self._setup_common(model, cfg_true, gs)
+        torch = self.torch
 
         # ---- Isaac scene: drone + kinematic wall ----
         sim_cfg = sim_utils.SimulationCfg(dt=self.h, device="cpu", gravity=(0.0, 0.0, -cfg_true.gravity),
@@ -143,10 +107,7 @@ class IsaacDronePlant:
         carb.settings.get_settings().set_bool("/physics/disableContactProcessing", False)
         stage = sim_utils.get_current_stage()
 
-<<<<<<< HEAD
         asset_path = asset_path or f"/tmp/isaac_drone_{os.getpid()}.usda"     # one file per process
-=======
->>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         write_drone_usd(cfg_true, gs.mu, asset_path)
         UsdGeom.Xform.Define(stage, "/World")
         drone = stage.DefinePrim("/World/Drone", "Xform")
@@ -173,13 +134,50 @@ class IsaacDronePlant:
             "/World/Drone", filter_patterns=["/World/Wall"], max_contact_data_count=self.MAX_CONTACTS)
         self._idx = torch.arange(1)
 
+        self._read_state()
+
+    # Everything that doesn't depend on the physics engine (shared with the Isaac Lab 3 backend): the drone's
+    # geometry, the MuJoCo copy that evaluates its fluid model, AM-Bench's rotor aero, the crash-check points.
+    def _setup_common(self, model, cfg_true, gs):
+        import mujoco
+        import torch
+        from ambench.disturbance.aerodynamic import apply_ground_effect, apply_near_wall_effect
+        from ambench.robots.robot_cfg import AerodynamicCfg
+
+        from drone_config import build_drone_graph
+        from mujoco_drone_backend import Crash, _mat2quat, _quat2mat
+
+        self.torch, self.mujoco = torch, mujoco
+        self.Crash, self._mat2quat, self._quat2mat = Crash, _mat2quat, _quat2mat
+        self.cfg, self.gs = cfg_true, gs
+        self.h = gs.timestep
+
+        # ---- geometry, body frame ----
+        self.c_off = np.asarray(cfg_true.com_offset, dtype=float)
+        self.rotor_r = np.asarray(cfg_true.rotor_pos, dtype=float) - self.c_off
+        a = np.asarray(cfg_true.rotor_axis, dtype=float)
+        self.rotor_a = a / np.linalg.norm(a, axis=1, keepdims=True)
+        g = build_drone_graph(cfg_true, com_relative=False)
+        self.pad_pts = g["rest_nodes"].numpy()[g["pad_indices"]].astype(float)
+        self.n_pad = len(self.pad_pts)
+        self.pad_r = cfg_true.pad_contact_radius
+        self._crash_points(cfg_true)
+
+        # ---- AM-Bench's rotor aero, and the MuJoCo copy of the drone used only to evaluate its fluid model ----
+        self._amb_ground, self._amb_wall = apply_ground_effect, apply_near_wall_effect
+        self.amb_coeffs = AerodynamicCfg().as_dict(propeller_radius=cfg_true.prop_radius)
+        self.spin_k = np.asarray(cfg_true.spin_dir, dtype=float) * cfg_true.k_m / cfg_true.k_f
+        self.rotor_pos_b = np.asarray(cfg_true.rotor_pos, dtype=float)       # hubs, body origin
+        self.mj_model = model
+        self.mj_data = mujoco.MjData(model)
+        self.qfrc_fluid = "qfrc_fluid" if hasattr(self.mj_data, "qfrc_fluid") else "qfrc_passive"
+
         self.act = np.zeros(len(self.rotor_r))
         self.ctrl = np.zeros(len(self.rotor_r))
         self.n, self.t1, self.t2 = np.array([1.0, 0.0, 0.0]), np.array([0.0, -1.0, 0.0]), np.array([0.0, 0.0, -1.0])
         self.wall_point = np.array([0.0, 0.0, -10.0])
         self.fric_sign, self._fric_votes, self._last_vote = None, 0, None
         self.check = dict(n=0, sum_sq=0.0, max=0.0)
-        self._read_state()
 
     # Points (body frame) and radii of every non-pad part, for the crash check.
     def _crash_points(self, cfg):
@@ -305,6 +303,18 @@ class IsaacDronePlant:
                                      d_wall_norm=f64(d_norm), wall_direction=f64(direction))
         return T[0].numpy()
 
+    # ---- the engine calls: one wrench at the COM (world), one physics step ----
+    def _apply_wrench(self, F, M):
+        torch = self.torch
+        self.view.apply_forces_and_torques_at_position(
+            force_data=torch.tensor(F[None], dtype=torch.float32),
+            torque_data=torch.tensor(M[None], dtype=torch.float32),
+            position_data=None, indices=self._idx, is_global=True)
+
+    def _step(self):
+        self.sim.step(render=False)
+        self._read_state()
+
     # ---- contact readout ----
     def _contact(self, F_resid):
         n = self.n
@@ -371,7 +381,7 @@ class IsaacDronePlant:
 
     # ---- one physics substep ----
     def substep(self, wind, t):
-        torch, cfg, R = self.torch, self.cfg, self.R
+        cfg, R = self.cfg, self.R
         wind = np.asarray(wind, dtype=float)
         thrust = self.act.copy()
 
@@ -384,27 +394,17 @@ class IsaacDronePlant:
         F_aero = F_fl + F_rd + R @ F_eff_b
         F = R @ F_rot_b + F_aero                                           # world, at the COM
         M = R @ (M_rot_b + M_eff_b) + M_fl + M_rd                          # world, about the COM
-        self.view.apply_forces_and_torques_at_position(
-            force_data=torch.tensor(F[None], dtype=torch.float32),
-            torque_data=torch.tensor(M[None], dtype=torch.float32),
-            position_data=None, indices=self._idx, is_global=True)
+        self._apply_wrench(F, M)
 
         v_before = self.v_com.copy()
-        self.sim.step(render=False)
-        self._read_state()
+        self._step()
 
         # Contact force = what is left of the COM momentum change.
         F_resid = cfg.mass * (self.v_com - v_before) / self.h - F - cfg.mass * np.array([0, 0, -cfg.gravity])
         Fc, tc, pad = self._contact(F_resid)
-<<<<<<< HEAD
 
         self.act += self.h * (self.ctrl - self.act) / self.gs.motor_tau     # motor lag (MuJoCo's Euler filter)
         self._check_crash(t)                                                # after the step is complete
-=======
-        self._check_crash(t)
-
-        self.act += self.h * (self.ctrl - self.act) / self.gs.motor_tau     # motor lag (MuJoCo's Euler filter)
->>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
         return thrust, F_aero, Fc, tc, pad
 
     # ---- the calls the generator makes ----
@@ -442,10 +442,6 @@ class IsaacDronePlant:
 
 
 if __name__ == "__main__":
-<<<<<<< HEAD
-=======
-    import os
->>>>>>> 990f14670a201c214a4f866ba5e767acf4b358ac
     import traceback
     app = launch_app()
     code = 0

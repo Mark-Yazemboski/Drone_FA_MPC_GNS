@@ -1,0 +1,95 @@
+/home/ari/ws/IsaacLab3/source/isaaclab_newton/isaaclab_newton/cloner/newton_clone_utils.py:138: FutureWarning: Newton shape color replacement is enabled; this workaround will be deprecated in a future release.
+  replace_newton_builder_shape_colors(builder, stage)
+[INFO]: Dispatching MODEL_INIT callbacks
+[INFO]: Finalizing model on device: cuda:0
+Finalize builder took: Last: 0.010921 s, Mean: 0.010921 s, Std: 0.000000 s, N: 1
+[INFO]: Dispatching PHYSICS_READY callbacks
+[INFO]: Adding contact sensor for ['/World/Env_.*/Drone/pad.*'] with filter ['/World/Env_.*/Wall']
+Contact sensor construction took: Last: 0.001748 s, Mean: 0.001748 s, Std: 0.000000 s, N: 1
+[INFO]: Contact sensor initialized with 9 sensors.
+[INFO]: Creating buffers for contact sensor data with num_envs: 1, num_sensors: 9, num_filter_objects: 1, history_length: 0, generate_force_matrix: True, track_contact_points: False, track_air_time: False, track_pose: False, device: cuda:0
+[INFO]: Creating buffers for contact sensor data with num_envs: 1, num_sensors: 9, num_filter_objects: 1, history_length: 0, generate_force_matrix: True, track_contact_points: False, track_air_time: False, track_pose: False, device: cuda:0
+Initialize solver took: Last: 0.652331 s, Mean: 0.652331 s, Std: 0.000000 s, N: 1
+CUDA graph took: Last: 0.211348 s, Mean: 0.211348 s, Std: 0.000000 s, N: 1
+traj 1000: push       T=604  104.9s
+traj 1001: push       T=896  154.5s
+traj 1002: slide      T=700  121.1s
+traj 1003: slide      T=431  74.5s
+traj 1004: slide      T=470  81.8s
+traj 1005: slide      T=559  97.6s
+traj 1006: push       T=400  69.9s
+traj 1007: slide      T=809  141.2s
+traj 1008: arc        T=663  114.7s
+traj 1009: slide      T=673  117.4s
+traj 1010: push       T=521  91.1s
+traj 1011: push       T=366  63.4s
+traj 1012: slide      T=1037  180.0s
+traj 1013: push       T=473  82.3s
+traj 1014: hover_near T=319  55.8s
+traj 1015: slide      T=1391  241.3s
+traj 1016: tap        T=465  83.1s
+traj 1017: push       T=324  60.6s
+traj 1018: free       T=348  59.7s
+traj 1019: arc        T=695  120.5s
+traj 1020: slide      T=541  94.2s
+traj 1021: arc        T=901  155.9s
+traj 1022: free       T=345  59.9s
+traj 1023: slide      T=1009  192.6s
+traj 1024: slide      T=648  126.3s
+traj 1025: free       T=404  77.8s
+traj 1026: tap        T=239  47.1s
+traj 1027: push       T=377  73.2s
+traj 1028: push       T=322  63.1s
+traj 1029: arc        T=951  184.8s
+traj 1030: arc        T=1180  225.5s
+traj 1031: slide      T=667  128.9s
+traj 1032: slide      T=654  127.9s
+traj 1033: hover_near T=421  81.8s
+traj 1034: slide      T=844  164.0s
+traj 1035: slide      T=901  174.4s
+traj 1036: hover_near T=486  94.0s
+traj 1037: arc        T=1174  229.6s
+traj 1038: arc        T=1061  206.9s
+traj 1039: arc        T=570  111.3s
+traj 1040: push       T=486  89.5s
+traj 1041: hover_near T=434  76.1s
+traj 1042: push       T=943  166.2s
+traj 1043: tap        T=227  39.6s
+traj 1044: tap        T=538  93.8s
+traj 1045: hover_near T=438  78.1s
+traj 1046: tap        T=261  45.6s
+traj 1047: slide      T=981  173.2s
+traj 1048: arc        T=1122  208.4s
+traj 1049: arc        T=409  71.8s
+traj 1050: slide      T=316  57.2s
+traj 1051: slide      T=772  149.5s
+traj 1052: slide      T=935  169.6s
+traj 1053: slide      T=1418  246.3s
+traj 1054: slide      T=854  149.1s
+traj 1055: hover_near T=358  61.5s
+traj 1056: arc        T=1168  204.0s
+traj 1057: slide      T=566  98.4s
+traj 1058: slide      T=1018  177.0s
+traj 1059: push       T=730  129.0s
+traj 1060: arc        T=614  107.8s
+traj 1061: slide      T=616  119.2s
+traj 1062: tap        T=558  101.5s
+traj 1063: push       T=349  67.5s
+traj 1064: arc        T=719  140.2s
+traj 1065: slide      T=562  110.2s
+traj 1066: free       T=406  78.5s
+traj 1067: slide      T=454  89.5s
+traj 1068: slide      T=1073  207.4s
+traj 1069: slide      T=1181  226.6s
+traj 1070: hover_near T=421  80.2s
+traj 1071: arc        T=1128  213.8s
+traj 1072: hover_near T=331  57.8s
+traj 1073: slide      T=485  85.0s
+traj 1074: push       T=396  70.0s
+traj 1075: arc        T=655  115.4s
+traj 1076: tap        T=485  84.4s
+traj 1077: tap        T=310  53.5s
+traj 1078: push       T=859  149.9s
+traj 1079: arc        T=519  89.9s
+traj 1080: arc        T=489  85.1s
+traj 1081: slide      T=754  132.1s

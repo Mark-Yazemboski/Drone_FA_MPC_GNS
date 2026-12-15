@@ -89,6 +89,7 @@ FILES
   drone_controllers.py     quad and fully actuated controllers, allocation
   mujoco_drone_backend.py  MJCF, mass properties, the MuJoCo plant
   isaac_drone_backend.py   the same plant in Isaac Sim (PhysX); entry point for Isaac runs
+  isaaclab3_drone_backend.py  the same plant in Isaac Lab 3 (Newton / MuJoCo Warp); entry point for those runs
   isaac_drone_asset.py     the drone as a USD asset (same parts and mass properties)
   this file                GenSettings, one trajectory, the driver, the CLI
 
@@ -400,14 +401,18 @@ def verify_trajectory(traj, cfg):
 # Driver
 # ======================================================================
 
-# backend "isaac" needs Isaac Sim already running (run isaac_drone_backend.py).
+# backend "isaac" needs Isaac Sim already running (run isaac_drone_backend.py); "isaaclab3" (Isaac Lab 3,
+# Newton / MuJoCo Warp) starts its own runtime (run isaaclab3_drone_backend.py).
 def generate(out, n, start=0, seed=0, cfg=None, gs=None, verify=False, verbose=True, backend="mujoco"):
     cfg, gs = cfg or DroneConfig(), gs or GenSettings()
     model = mujoco.MjModel.from_xml_string(build_xml(cfg, gs))
     cfg_true = true_config_from_model(model, cfg, gs)
-    if backend == "isaac":
-        from isaac_drone_backend import IsaacDronePlant
-        isaac_plant = IsaacDronePlant(model, cfg_true, gs)
+    if backend in ("isaac", "isaaclab3"):
+        if backend == "isaac":
+            from isaac_drone_backend import IsaacDronePlant as Plant
+        else:
+            from isaaclab3_drone_backend import IsaacLab3DronePlant as Plant
+        isaac_plant = Plant(model, cfg_true, gs)
         make_plant = lambda: isaac_plant                       # one scene, reset per trajectory
     else:
         make_plant = lambda: MujocoDronePlant(model, cfg_true, gs)

@@ -20,6 +20,7 @@ from mujoco_drone_generator import GenSettings
 
 class IsaacDroneSim(MujocoDroneSim):
     #Reuses MujocoDroneSim's get_state / get_normal_force / get_friction_force; only the physics differ
+    plant_class = IsaacDronePlant           # the physics (isaaclab3_simulator.py swaps in the Isaac Lab 3 plant)
 
     def __init__(self, drone_cfg, wall_normal_vector, wall_center_point, wind_vector,
                  physics_dt=0.002, motor_tau=0.025, friction=0.4, rotor_drag_coeff=5e-5,
@@ -44,7 +45,7 @@ class IsaacDroneSim(MujocoDroneSim):
                                        k_rotor=rotor_drag_coeff, ambench_ground_effect=ground_effect,
                                        ambench_wall_effect=wall_effect)
         fluid_model = mujoco.MjModel.from_xml_string(build_xml(drone_cfg, settings))     # only for MuJoCo's fluid force
-        self.plant = IsaacDronePlant(fluid_model, drone_cfg, settings)
+        self.plant = self.plant_class(fluid_model, drone_cfg, settings)
         self.mass = drone_cfg.mass
         self.com_offset = np.asarray(drone_cfg.com_offset, dtype=float)
         if abs(float(fluid_model.body_mass[fluid_model.body("drone").id]) - drone_cfg.mass) > 1e-6:

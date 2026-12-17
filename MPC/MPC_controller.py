@@ -122,6 +122,51 @@ SLACK_WEIGHT_APPROACH = 100 / 0.02           # per m/s over the approach speed l
 #contact flag): once touching, the wall stops the motion and the force cost takes over.
 APPROACH_TIME = 0.2             # s, about the time to close the remaining gap at the allowed speed
 TOUCH_SPEED   = 0.02            # m/s, allowed speed into the wall at contact
+#Re-touch (run file RETOUCH): the approach limit also holds at steps where the planned pad is off the wall by more than
+#this, even inside the contact gate (the gate is centered 2 mm out, so after a bounce of up to ~1.5 mm the plan still
+#counted the pad as touching and drove it back with 14-19 N into the wall: circle seed 99). None = off (gate only).
+RETOUCH_APPROACH_GAP = None     # m
+
+#Into-wall force command change (FA drones): the commanded force's component along the wall normal, step to step, as a
+#cost (N/s; None = off). The per-axis change tolerance (400 N/s on the hexa) barely resists it, and the model's contact
+#dynamics have a period-2 mode (spectral radius ~1.03), so the into-wall command alternated step to step and grew into
+#bouncing at high slide speed (circle seed 99: 3.0, 3.9, 5.5, 0.4, 6.4, 4.5, 1.6, 11.6, 3.6, -5.1, 14.6 N).
+FORCE_INTO_WALL_CHANGE_TOLERANCE = None     # N/s
+
+#Rotor command change (rad/s per s; None = off): the step-to-step change of the rotor commands the commands make
+#through the inner loop (rotor_from_du x the command change), as a cost. On the tilted hexa a newton of sideways force
+#takes up to 15-17 rad/s of rotor speed (vertical: 5), so the per-axis force change tolerance (400 N/s) let 1.3-1.4 N
+#per step of Fx/Fy noise through as 10-12 rad/s rotor jumps every step. The state's part of the rotor change (the rate
+#loop's feedback) isn't in it.
+ROTOR_CHANGE_TOLERANCE = None     # rad/s^2
+
+#One-sided push (FA drones): the push as a soft floor, force along the slide >= PUSH_ONE_SIDED_MARGIN x mu x F_n, with
+#an L1 slack (PUSH_SLACK_WEIGHT per N short) in place of the quadratic cost toward PUSH_MARGIN x mu x F_n. The quadratic
+#penalizes pushing harder than the target as much as pushing softer, so it pins the force; as a floor, more is free and
+#the position and velocity costs can ask for it. mu is the implied mu (theta x the model's own sliding Ft/Fn).
+PUSH_ONE_SIDED = False
+PUSH_ONE_SIDED_MARGIN = 1.3
+PUSH_SLACK_WEIGHT = 100.0       # per N below the floor
+
+#Friction saturation (FA drones; N, None = off): at the push steps, a cost on how far the model's friction is from
+#fully opposing the wanted motion, r = d . f + mu F_n (0 when friction is at its limit against the slide, as at
+#breakaway or sliding along d). Around a stuck pad the plan's pad motion doesn't respond to the push (static friction
+#cancels it: d(a)/d(F_t) = 0), so the position and velocity costs can't ask for force; the friction does respond
+#(d(f)/d(F_t) = -1, the contact network sees the push through the non-contact acceleration), so this cost asks for force
+#until the pad would break free. No margin past mu F_n: the model's friction can't exceed it, and r's F_n terms cancel.
+#mu is the implied mu (theta x the model's own sliding Ft/Fn), the limit the model's friction saturates at.
+FRICTION_SATURATION_TOLERANCE = None
+PUSH_TERM = True                #False: no push term on FA drones (the friction saturation cost alone; the pull-off stays)
+
+#Pad tracking in contact (BODY_TRACKING; 1/m^2, None = off): the pad's in-plane position against its reference too, at
+#the contact steps (weighted by the contact gate). Tracking the COM alone let friction rotate the rod ~0.18 deg back
+#(the pad 3.5-4 mm behind with the COM on target, in every FA sweep variant: 0.18 deg is cheap under the rod tolerances)
+PAD_CONTACT_WEIGHT = None
+
+#Run-file features with per-drone defaults (the run file's None means these): the slide integrator's time constant
+#(s, None = off) and how long the pad must be in contact before the friction estimator counts its sliding (s)
+SLIDE_INTEGRAL_TIME = None
+FRICTION_SETTLE_TIME = 0.06
 
 
 #---------------------------------- Push and pull-off ----------------------------------------
@@ -151,6 +196,13 @@ CATCH_UP_TIME   = 0.5           # s, the wanted speed includes closing the in-pl
 #pad, the model can't predict leaving (easing off just lowers the contact force), so without this the pad can sit on
 #the wall pressing lightly after a release. It fades out with the contact gate once the plan has the pad off the wall.
 PULL_OFF_FORCE  = 0.2           # N, away from the wall
+#One-sided pull-off (FA drones): the pull-off as a soft floor (force away from the wall >= PULL_OFF_FORCE, an L1 slack
+#at PULL_OFF_SLACK_WEIGHT per N short) instead of a quadratic toward PULL_OFF_FORCE. The quadratic also penalizes
+#pulling away harder: a 10 N retreat cost ~9600 per step while the plan had the pad within the contact gate, so when
+#the pad lingered at the wall after release the plan held the retreat force near 0, pitched the rod ~2 deg to work the
+#pad off, then pulled 10 N at once (rotor swing 250-730 rad/s; FA_fric_int circle 42, FA_fric_pad push 42)
+PULL_OFF_ONE_SIDED = False
+PULL_OFF_SLACK_WEIGHT = 100.0
 
 
 #---------------------------------- Other drones ----------------------------------------
@@ -171,20 +223,50 @@ PULL_OFF_FORCE  = 0.2           # N, away from the wall
 #     body forces at the first touch (Fz 42-78 N); 20 is in between (an Fx change tolerance of 50 didn't calm the rotors).
 #     Push margin 3: at 1.5 the 0.08 m/s drawing's rotors were calmer (rotor jump 10.4 -> 6.0 rad/s per step), but in
 #     the sweep the circles' pads stuck mid-circle (circle 7: stopped 0.3 s, 86 mm behind, then broke loose at 0.7 m/s).
-#     Swing row: its push used to be the body-force row alone (both of the quad's rows, through the attitude, made its
-#     plans jump when a slide began). The swing row is back on its own, with a looser tolerance (1 N at the pad) than
-#     the force row's 0.1 N, so a sideways push comes with the yaw torque that keeps the rod from swinging (testing).
+#     Swing row: off. The quad's (moment about the pad, 1 N, FA_swing1) was mostly a cost on sideways acceleration on
+#     the hexa (90% of its value); rotors 40% busier, worse first touches. The hexa's own row (the rod's angular
+#     acceleration about the swing axis, 0.3 N, FA_swing2) roughly doubled pad RMS (5-7 -> 9-18 mm): it sets the yaw
+#     torque from the model's friction, which is off by 0.2-0.5 N, and penalizes the rod costs' corrections. The quad
+#     needed the row because its push and stiff rod-yaw cost fought (parking); the hexa's yaw authority and direct side
+#     force let the rod costs hold the heading by feedback (0.1-0.2 deg yaw in contact, no parking).
+#     Settled (sweep FA_tight, seeds 7/42/1234 vs sweep 5): pad RMS 5.5 -> 1.8 mm (worst 18 -> 9 mm), force RMS 0.62 ->
+#     0.48 N, rotor jumps in contact 12.6 -> 2.5 rad/s per step, holds 0.2-0.4 mm, circles 2.5-4.5 mm, breakaway 0.09 s,
+#     release pitch 0.8 -> 0.08 deg. The push-term version (FA_push_pad_int) tracks the same (1.8 mm) with twice the rotor
+#     activity (5.2 rad/s). The pieces:
+#     - Level attitude (roll/pitch and rod pitch 0.01 rad, Fx/Fy effort 60 N): the plan tilted up to 1.5 deg to borrow
+#       thrust for sideways force (the tip 34 mm up at release); now it makes sideways force with the rotors.
+#     - Into-wall force change cost (50 N/s): the into-wall command alternated step to step (a period-2 mode in the model's
+#       contact dynamics) and grew into bouncing; force RMS -21%, horizontal 42's first-touch thrash gone.
+#     - Rotor command change cost (1000 rad/s^2): sideways force takes 15-17 rad/s per N on the tilted rotors, and the
+#       per-axis force change tolerance let it through as rotor jitter. At 500 and without level attitude it parked the
+#       pad (2.3 s stuck, 280 mm off: the rod pivoted about the stuck pad); with level attitude it doesn't.
+#     - Friction saturation cost (0.1 N) in place of the push term: asks for force at the pad, up to friction's limit (a
+#       push at the COM against a stuck pad mostly swings the drone about it: friction takes I / (I + m L^2), ~5%). It
+#       stops at friction's limit, so alone it left a 6.6 mm sliding lag: the rod rotated ~0.18 deg back by friction
+#       (COM tracking doesn't see it) and the COM trailed. Pad tracking in contact and the slide integrator (in the run
+#       file) cut it: 1 cm / 1 s to 3.2 mm, 5 mm / 0.5 s to 2.3 mm (the push term's over-push hid the same rod rotation
+#       with a COM lead).
+#     - One-sided pull-off at release (see PULL_OFF_ONE_SIDED): the two runs that pitched ~2 deg at release now 0.1 deg,
+#       and every release improved (mean 0.3 -> 0.08 deg).
 DRONE_SETTINGS = dict(
     quad=dict(),
     fa_hexa=dict(
         POSITION_WEIGHT=1 / 0.01**2,
         ROD_YAW_WEIGHT=1 / (0.05 / 3)**2,
-        ROD_PITCH_WEIGHT=1 / (0.1 / 3)**2,
-        ATTITUDE_WEIGHT=1 / 0.05**2,
+        ROD_PITCH_WEIGHT=1 / 0.01**2,
+        ATTITUDE_WEIGHT=1 / 0.01**2,
         BODY_TRACKING=True,
         PUSH_MARGIN=3.0,
-        SWING_WEIGHT=1 / 1.0**2,
-        COMMAND_TOLERANCE=np.array([20.0, 20.0, 20.0, 1.0, 1.0, 1.0]),
+        PUSH_TERM=False,
+        FRICTION_SATURATION_TOLERANCE=0.1,
+        PAD_CONTACT_WEIGHT=1 / 0.005**2,
+        SLIDE_INTEGRAL_TIME=0.5,
+        FRICTION_SETTLE_TIME=0.5,
+        PULL_OFF_ONE_SIDED=True,
+        SWING_WEIGHT=0.0,
+        FORCE_INTO_WALL_CHANGE_TOLERANCE=50.0,
+        ROTOR_CHANGE_TOLERANCE=1000.0,
+        COMMAND_TOLERANCE=np.array([60.0, 60.0, 20.0, 1.0, 1.0, 1.0]),
         COMMAND_CHANGE_TOLERANCE=np.array([400.0, 400.0, 400.0, 20.0, 20.0, 20.0]),
         COMMAND_CHANGE_LIMIT=np.array([2000.0, 2000.0, 2000.0, 300.0, 300.0, 300.0]),
         COMMAND_TRUST_REGION=np.array([20.0, 20.0, 20.0, 2.0, 2.0, 2.0]),
@@ -587,7 +669,7 @@ def pull_off_rows(nominal_state, nominal_input, reference_trajectory, contact_ga
 #z is the motor lag state (motor_lag_rows), z_0 = 0; du_{k-1} is only there for the input change from one step to
 #the next. The model's input is the effective rotor speed, whose change is d_omega_k = omega_u d_rotor_k + omega_z z_k,
 #and the rotor commands' change comes from the inner loop: d_rotor_k = rotor_from_dx_k dx_k + rotor_from_du_k du_k.
-#The outputs are y_k = y_nominal_k + C_k dx_k + D_k d_omega_k, so each step's outputs are a (13+M, STAGE_WIDTH) matrix
+#The outputs are y_k = y_nominal_k + C_k dx_k + D_k d_omega_k, so each step's outputs are a (16+M, STAGE_WIDTH) matrix
 #acting on xi_k.
 #
 #The QP is written down once as these rows (StageRows), then handed to HPIPM, which solves it with a Riccati recursion
@@ -645,22 +727,22 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
                         motor_speed_squared, rotor_commands, command_jacobians):
     #One MPC update: the QP about the nominal plan, solved, and the new command sequence.
     #A, B, C, D: the model's linearization over the horizon (N steps; C has N+1), at the effective (lagged) rotor speeds
-    #nominal_state (N+1, 19), nominal_output (N+1, 13+M): the nominal rollout of the shifted previous plan
+    #nominal_state (N+1, 19), nominal_output (N+1, 16+M): the nominal rollout of the shifted previous plan
     #nominal_input (N, nu): that plan's commands ([thrust, p, q, r] or [Fx, Fy, Fz, p, q, r]);
     #input_vector_current (nu,): the command applied now
     #reference_trajectory: the reference window (N+1 points, trajectory_generator.get_reference_window)
     #hover_speeds (M,): hover rotor speeds (scales the motor lag state);  hover_command (nu,): the command at hover
     #wall_normal_vector (3,)
-    #model_params: dict(k_f, mass, gravity, mu, contact_radius, dt, mixer, allocation, planar, pad_offset) from the
+    #model_params: dict(k_f, mass, gravity, mu, contact_radius, dt, mixer, allocation, planar, pad_offset, inertia) from the
     #model, for the push and pull-off, the approach speed, the contact gate and the motor lag (dt is the MPC step;
     #mixer: quad rotor thrusts -> thrust and moments; allocation: rotor thrusts -> body wrench (6, M); planar: whether
-    #the rotors all push along body z; pad_offset: COM -> pad center, body frame)
+    #the rotors all push along body z; pad_offset: COM -> pad center, body frame; inertia: body-frame inertia (3, 3))
     #motor_speed_squared (M,): the rotors' squared speeds right now
     #rotor_commands (N, M): the rotor speed commands the inner loop gives along the nominal rollout
     #command_jacobians: (from_state (N, M, 18), from_command (N, M, nu), unclipped (N, M)), the rotor commands'
     #derivatives (InnerLoop.speed_command_jacobians) and their values before the rotor limits. Linearized, the rotor
     #commands change by from_state dx + from_command du.
-    #Returns the command sequence (N, nu) and the outputs the QP planned on, y_nom + C dx + D d_omega (N+1, 13+M); the
+    #Returns the command sequence (N, nu) and the outputs the QP planned on, y_nom + C dx + D d_omega (N+1, 16+M); the
     #shifted previous plan and its nominal outputs if the solve fails.
     call_start = timer()
     last_timing.clear()
@@ -730,7 +812,7 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
     outputs = np.zeros((N + 1, ny, STAGE_WIDTH))
     outputs[:N] = through_rotors(input_steps[:, None], np.array(D[:N]))
     outputs[:, :, DX] += np.array(C[:N + 1])
-    y_nominal = np.array(nominal_output[:N + 1])                                  # (N+1, 13+M)
+    y_nominal = np.array(nominal_output[:N + 1])                                  # (N+1, 16+M)
 
     #Contact gate at every step, from the nominal pad distance (output 12), times the contact flag
     gate_center = model_params["contact_radius"] + CONTACT_GATE_MARGIN
@@ -776,6 +858,26 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
     qp.constraint("input_change", np.repeat(input_steps, nu), change_rows,
                   -change_limit - nominal_change, change_limit - nominal_change)
 
+    #Into-wall force command change (FA): n in the body frame at each step's nominal attitude, on this step's force
+    #command minus the last step's (step 0: minus the command applied now)
+    if FORCE_INTO_WALL_CHANGE_TOLERANCE is not None and nu == 6:
+        R_steps = quat_to_rot_matrix_batch(np.asarray(nominal_state, dtype=float)[:N, 6:10])
+        n_body = np.einsum("kji,j->ki", R_steps, n)
+        into_rows = np.zeros((N, STAGE_WIDTH))
+        into_rows[:, DU.start:DU.start + 3] = n_body
+        into_rows[1:, PREVIOUS_DU.start:PREVIOUS_DU.start + 3] = -n_body[1:]
+        into_nominal = np.einsum("ki,ki->k", n_body, nominal_input[:N, 0:3] - previous_nominal_input[:, 0:3])
+        qp.cost(input_steps, into_rows, into_nominal, 1.0 / (FORCE_INTO_WALL_CHANGE_TOLERANCE * dt) ** 2)
+
+    #Rotor command change from the command change, this step's minus the last's (step 0: minus the command applied now)
+    if ROTOR_CHANGE_TOLERANCE is not None:
+        rotor_change_rows = np.zeros((N, NUM_ROTORS, STAGE_WIDTH))
+        rotor_change_rows[:, :, DU] = rotor_from_du
+        rotor_change_rows[1:, :, PREVIOUS_DU] = -rotor_from_du[1:]
+        rotor_change_nominal = np.einsum("kru,ku->kr", rotor_from_du, nominal_input[:N] - previous_nominal_input)
+        qp.cost(np.repeat(input_steps, NUM_ROTORS), rotor_change_rows.reshape(N * NUM_ROTORS, STAGE_WIDTH),
+                rotor_change_nominal.ravel(), 1.0 / (ROTOR_CHANGE_TOLERANCE * dt) ** 2)
+
     #The rotor commands the inner loop will give stay within the rotors' limits (soft). On the commands before the
     #limits, so a plan that would saturate a rotor is seen as one (the inner loop's limiting is a backstop)
     rotor_rows = np.zeros((N, NUM_ROTORS, STAGE_WIDTH))
@@ -810,19 +912,55 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
             gravity = -model_params["mass"] * model_params["gravity"] * direction[:, 2]
             rows = np.zeros((len(push_steps), STAGE_WIDTH))
             rows[:, DU.start:DU.start + 3] = along
-            constants = np.einsum("mj,mj->m", along, nominal_input[push_steps, 0:3]) + gravity - target
-            qp.cost(push_steps, rows, constants, PUSH_WEIGHT * push_scale)
+            force_along = np.einsum("mj,mj->m", along, nominal_input[push_steps, 0:3]) + gravity
+            if PUSH_TERM and not PUSH_ONE_SIDED:
+                qp.cost(push_steps, rows, force_along - target, PUSH_WEIGHT * push_scale)
             print(f"  push active at {len(push_steps)} of {N} steps (mean scale {push_scale.mean():.2f})")
+        if PUSH_TERM and PUSH_ONE_SIDED:
+            #The floor at every input step (the problem keeps its size), active at the push steps
+            floor_rows, floor_lower, floor_active = np.zeros((N, STAGE_WIDTH)), np.zeros(N), np.zeros(N, dtype=bool)
+            if len(push_steps):
+                floor_rows[push_steps] = rows
+                floor_lower[push_steps] = target * (PUSH_ONE_SIDED_MARGIN / PUSH_MARGIN) - force_along
+                floor_active[push_steps] = True
+            qp.constraint("push_floor", input_steps, floor_rows, floor_lower, np.inf, active=floor_active,
+                          slack_weight=PUSH_SLACK_WEIGHT)
 
-            #Swing row, as the quad's: the applied wrench's moment about the pad, about the axis the push would swing
-            #the body around, toward 0. It acts through the rotors and attitude, so a sideways push comes with the yaw
-            #torque (an up/down push, the pitch torque) that sends the force into the pad instead of swinging the rod
+            #Swing row: the plan's angular acceleration about the swing axis (n x slide direction), as the moment it
+            #takes (J_w alpha) over the pad lever, in N at the pad, toward 0. The model's dynamics hold the rotor
+            #torque, aero and the predicted contact forces, so this asks for the rotor torque that cancels the contact
+            #force's moment about the COM: the yaw torque on a sideways slide (pitch, up/down) that keeps the rod from
+            #rotating. (The quad's row, the applied wrench's moment about the pad, is (COM - pad) x m a for a drone
+            #that isn't rotating, so on the hexa it was mostly a cost on the sideways acceleration the push asks for.)
+            #alpha_k = (w_k+1 - w_k) / dt, with w_k+1 from the linearized dynamics (world-frame angular velocity).
             if SWING_WEIGHT > 0:
-                swing_steps, swing_theta, swing_u, swing_constants, swing_scale = stuck_push_arrays(
-                    nominal_state, effective_input, nominal_output, reference_trajectory, contact_sigma, n,
-                    model_params, N)
-                qp.cost(swing_steps, wrench_rows(swing_steps, swing_theta[:, 1], swing_u[:, 1]), swing_constants[:, 1],
-                        SWING_WEIGHT * swing_scale)
+                axis = np.cross(n, direction)
+                body_axis = np.einsum("mji,mj->mi", R, axis)
+                inertia = np.asarray(model_params["inertia"], dtype=float)
+                lever = np.linalg.norm(model_params["pad_offset"])
+                g = np.einsum("mij,mj->mi", R, body_axis @ inertia.T) / (lever * dt)     # J_w a / (L dt)
+                rows = through_rotors(push_steps, np.einsum("mi,mir->mr", g, B[push_steps, 9:12]))
+                rows[:, DX] += np.einsum("mi,mix->mx", g, A[push_steps, 9:12])
+                rows[:, 9:12] -= g
+                states = np.asarray(nominal_state, dtype=float)
+                constants = np.einsum("mi,mi->m", g, states[push_steps + 1, 10:13] - states[push_steps, 10:13])
+                qp.cost(push_steps, rows, constants, SWING_WEIGHT * push_scale)
+
+        #Friction saturation (see FRICTION_SATURATION_TOLERANCE): friction outputs are the last 3, F_n is output 0
+        if FRICTION_SATURATION_TOLERANCE is not None and len(push_steps):
+            mu = model_params["mu"]
+            saturation_rows = np.einsum("mi,mic->mc", direction, outputs[push_steps, -3:]) + mu * outputs[push_steps, 0]
+            saturation_nominal = (np.einsum("mi,mi->m", direction, y_nominal[push_steps, -3:])
+                                  + mu * y_nominal[push_steps, 0])
+            qp.cost(push_steps, saturation_rows, saturation_nominal,
+                    push_scale / FRICTION_SATURATION_TOLERANCE**2)
+            #Check: the friction's response to the commanded force along the slide (about -1 if the network learned to
+            #stick), at the first push step, and how far friction is from its limit there
+            R0 = quat_to_rot_matrix_batch(np.asarray(nominal_state, dtype=float)[push_steps[:1], 6:10])[0]
+            body_direction = R0.T @ direction[0]
+            slope = (np.einsum("i,ic->c", direction[0], outputs[push_steps[0], -3:])[DU][0:3]) @ body_direction
+            log_event("friction_saturation", f"step {push_steps[0]}: d(friction along slide)/d(force along slide) "
+                      f"{slope:+.3f}, friction short of its limit by {saturation_nominal[0]:+.3f} N")
         push_steps = []
     else:
         push_steps, push_theta, push_u, push_constants, push_scale = stuck_push_arrays(
@@ -845,8 +983,19 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
             rows[:, DU.start:DU.start + 3] = away
             constants = (np.einsum("mj,mj->m", away, nominal_input[pull_steps, 0:3])
                          - model_params["mass"] * model_params["gravity"] * n[2] - PULL_OFF_FORCE)
-            qp.cost(pull_steps, rows, constants, PUSH_WEIGHT * contact_gate[pull_steps])
+            if not PULL_OFF_ONE_SIDED:
+                qp.cost(pull_steps, rows, constants, PUSH_WEIGHT * contact_gate[pull_steps])
             print(f"  pull-off active at {len(pull_steps)} of {N} steps")
+        if PULL_OFF_ONE_SIDED:
+            #The floor at every input step (the problem keeps its size), active at the release steps:
+            #force away = rows . du + constants + PULL_OFF_FORCE >= PULL_OFF_FORCE
+            floor_rows, floor_lower, floor_active = np.zeros((N, STAGE_WIDTH)), np.zeros(N), np.zeros(N, dtype=bool)
+            if len(pull_steps):
+                floor_rows[pull_steps] = rows
+                floor_lower[pull_steps] = -constants
+                floor_active[pull_steps] = True
+            qp.constraint("pull_off_floor", input_steps, floor_rows, floor_lower, np.inf, active=floor_active,
+                          slack_weight=PULL_OFF_SLACK_WEIGHT)
         pull_rows = []
     else:
         pull_rows = pull_off_rows(nominal_state, effective_input, reference_trajectory, contact_gate, n, model_params, N)
@@ -874,6 +1023,14 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
                                                 (slice(3, 6), "pad_velocity", VELOCITY_WEIGHT, offsets[1])]:
         error = tracked[:, part] - (reference_trajectory[reference_key][1:N + 1] - offset)
         qp.cost(np.repeat(later_steps, 3), projection @ rows[:, part], np.einsum("kij,kj->ki", projection, error), weight)
+
+    #Pad tracking in contact (see PAD_CONTACT_WEIGHT): the pad's in-plane position, weighted by the contact gate
+    if BODY_TRACKING and PAD_CONTACT_WEIGHT:
+        in_plane = np.eye(3) - np.outer(n, n)
+        pad_rows = np.einsum("ij,kjc->kic", in_plane, outputs[later_steps, 3:6]).reshape(3 * N, STAGE_WIDTH)
+        pad_error = (y_nominal[later_steps, 3:6] - reference_trajectory["pad_position"][1:N + 1]) @ in_plane
+        qp.cost(np.repeat(later_steps, 3), pad_rows, pad_error.ravel(),
+                PAD_CONTACT_WEIGHT * np.repeat(contact_sigma[later_steps], 3))
 
     #Velocity into or out of the wall while the reference is in contact
     in_contact = np.asarray(reference_trajectory["contact_flag"][1:N + 1]) > 0.5
@@ -917,17 +1074,22 @@ def mpc_control_batched(A, B, C, D, nominal_state, nominal_input, nominal_output
                   slack_weight=SLACK_WEIGHT_CONTACT_DISTANCE)
 
     #Rotors at least ROTOR_MIN_DIST from the wall (hard)
-    qp.constraint("rotor_distance", np.repeat(later_steps, NUM_ROTORS), outputs[later_steps, 13:],
-                  (ROTOR_MIN_DIST - y_nominal[later_steps, 13:]).ravel(), np.inf)
+    rotor_outputs = slice(13, 13 + NUM_ROTORS)
+    qp.constraint("rotor_distance", np.repeat(later_steps, NUM_ROTORS), outputs[later_steps, rotor_outputs],
+                  (ROTOR_MIN_DIST - y_nominal[later_steps, rotor_outputs]).ravel(), np.inf)
 
     #Approach speed limit: speed into the wall - gap / APPROACH_TIME <= TOUCH_SPEED, where
     #speed into the wall = -n . pad velocity (outputs 6:9) and gap = pad distance (output 12) - contact sphere radius
-    #Only at steps where the planned pad isn't touching (contact gate < 0.5) (soft)
+    #Only at steps where the planned pad isn't touching (contact gate < 0.5, or, with RETOUCH_APPROACH_GAP, a gap past
+    #it) (soft)
     approach_rows = -n @ outputs[later_steps, 6:9] - outputs[later_steps, 12] / APPROACH_TIME
-    approach_nominal = (-y_nominal[later_steps, 6:9] @ n
-                        - (y_nominal[later_steps, 12] - model_params["contact_radius"]) / APPROACH_TIME)
+    planned_gap = y_nominal[later_steps, 12] - model_params["contact_radius"]
+    approach_nominal = -y_nominal[later_steps, 6:9] @ n - planned_gap / APPROACH_TIME
+    approach_active = contact_gate[later_steps] < 0.5
+    if RETOUCH_APPROACH_GAP is not None:
+        approach_active |= planned_gap > RETOUCH_APPROACH_GAP
     qp.constraint("approach", later_steps, approach_rows, -np.inf, TOUCH_SPEED - approach_nominal,
-                  active=contact_gate[later_steps] < 0.5, slack_weight=SLACK_WEIGHT_APPROACH)
+                  active=approach_active, slack_weight=SLACK_WEIGHT_APPROACH)
 
     #Roll and pitch limits (hard)
     limits = np.array([ROLL_LIM, PITCH_LIM])

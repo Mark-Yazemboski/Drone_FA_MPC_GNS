@@ -10,11 +10,14 @@ Results go to MPC_runs/<RUN_NAME>: <RUN_NAME>.npz, settings.json, <RUN_NAME>_eve
 
 Run (from the MPC folder; HPIPM's and BLASFEO's lib folders on LD_LIBRARY_PATH):
     python MPC_Aerial_Manipulator.py
-With SIMULATOR = "isaac", run it inside the Isaac Lab env.
+With SIMULATOR = "isaac", run it inside the Isaac Lab env; with "isaaclab3", inside the Isaac Lab 3 env (with HPIPM
+installed there).
 """
 
-#Simulator the MPC flies: "mujoco", or "isaac" (Isaac Sim / PhysX, the same physics as the Isaac training data; run
-#inside the Isaac Lab env). Isaac Sim has to start before torch is imported, hence this block first.
+#Simulator the MPC flies: "mujoco"; "isaac" (Isaac Sim / PhysX, the same physics as the Isaac training data; run inside
+#the Isaac Lab env); or "isaaclab3" (Isaac Lab 3: Newton / MuJoCo Warp, the physics of the Isaac Lab 3 training data;
+#run inside the Isaac Lab 3 env, and fly it with the Isaac Lab 3 model in MODEL_PATH). Isaac Sim has to start before
+#torch is imported, hence this block first; Isaac Lab 3 runs kitless, with nothing to start.
 SIMULATOR = "mujoco"
 if SIMULATOR == "isaac":
     import sys
@@ -70,6 +73,7 @@ WALL_YAW_RANGE = (-np.pi / 6, np.pi / 6)    #rad, the wall's rotation about the 
 #MuJoCo's friction coefficient (pad and wall). The model was trained at 0.4; change it only to test the controller on a
 #wall the model doesn't know (e.g. 0.25 / 0.6)
 WALL_FRICTION = 0.4
+PHYSICS_DT = None               # s, the simulator's physics step; None = its default (MuJoCo / Isaac Lab 3 0.0005, Isaac 0.002)
 
 #MPC horizon (steps of the model's 20 ms)
 HORIZON_LENGTH = 20
@@ -96,9 +100,79 @@ YAW_FORCE_LIMIT = 0.7
 #the previous plan's next command instead, and it's logged as a late_update event. None = always use the new plan.
 UPDATE_DEADLINE = 0.020
 
-#Push swing row's tolerance (N, as a force at the pad; 0 = off): the moment about the pad that would swing the rod
-#around a stuck pad instead of loading it. None = the controller's setting for this drone (FA hexa 1 N, quad 0.1 N).
+#Push swing row's tolerance (N at the pad; 0 = off). FA hexa: the rod's angular acceleration about the swing axis,
+#as the moment it takes over the pad lever; quad: the moment about the pad. None = the controller's setting for this
+#drone (FA hexa off, quad 0.1 N).
 SWING_TOLERANCE = None
+
+#Controller terms below: None = the controller's setting for this drone (MPC_controller.DRONE_SETTINGS; the FA hexa's
+#defaults are FA_tight's), a value overrides it, 0 turns a cost off.
+
+#Into-wall force command change cost (N/s): damps the step-to-step alternation of the into-wall force command that grew
+#into bouncing at high slide speed (MPC_controller.FORCE_INTO_WALL_CHANGE_TOLERANCE; FA hexa 50, quad off)
+FORCE_INTO_WALL_CHANGE_TOLERANCE = None
+
+#Re-touch: after the pad has touched in a contact phase, if it gets more than RETOUCH_GAP off the wall while the
+#reference still wants contact (a bounce), the force reference restarts from 0 and ramps back up over RETOUCH_RAMP_TIME
+#(min-jerk, like the first touch's push ramp), and the approach speed limit holds wherever the plan has the pad off the
+#wall by more than RETOUCH_GAP. The first touch is left alone (applied there, it delayed contact 0.20 -> 0.37 s)
+RETOUCH = False
+RETOUCH_GAP = 0.0002            # m
+RETOUCH_RAMP_TIME = 0.3         # s
+
+#Friction estimator: how long the pad must be in contact before its sliding counts (s). The first touch's bounce and
+#skid read as low friction: with 0.06 s the scale fell ~1.0 -> 0.8 in the first 0.2 s of every run (sweeps 5 and 6)
+FRICTION_SETTLE_TIME = None    # None = the drone's setting (FA hexa 0.5, quad 0.06)
+
+#Rotor command change cost (rad/s per s): smooths the rotor speeds the commands ask for
+#(MPC_controller.ROTOR_CHANGE_TOLERANCE; FA hexa 1000, quad off)
+ROTOR_CHANGE_TOLERANCE = None
+
+#Start heading blend (s; None = off, BODY_TRACKING only): the COM reference starts at the drone's actual heading and
+#blends (min-jerk) to the rod pointing into the wall over this long. A run starts 1-3 deg off facing the wall, which
+#put the COM 2-6 cm off its reference with the pad on its own, and the MPC slid the drone over with up to 17 N sideways
+#(the rod tip dipped up to 0.75 deg)
+HEADING_BLEND_TIME = None
+
+#Level attitude: tighter roll/pitch and rod-pitch tolerances, and a looser cost on the sideways body force (Fx, Fy), so
+#the plan makes sideways force with the rotors instead of tilting (it tilted up to 1.5 deg, the tip 34 mm up, to borrow
+#thrust for the retreat at release). The effort cost stays on the body force: one on the rotor speeds would make
+#tilting cheaper still (tilting keeps the rotors near hover). None = the drone's setting (the FA hexa's is level, with
+#these tolerances); True = these tolerances
+LEVEL_ATTITUDE = None
+LEVEL_ATTITUDE_TOLERANCE = 0.01     # rad, roll/pitch and rod pitch
+LEVEL_FORCE_TOLERANCE = 60.0        # N, Fx and Fy away from hover
+LEVEL_YAW = False                   # also the rod yaw at LEVEL_ATTITUDE_TOLERANCE (FA hexa default 0.0167 rad), so the rod
+                                    # can't pivot about a stuck pad in yaw either (FA_all parked with 3 deg of yaw)
+
+#One-sided push (FA drones): the push as a soft floor at PUSH_ONE_SIDED_MARGIN x mu x F_n instead of a quadratic pull
+#toward PUSH_MARGIN x mu x F_n (MPC_controller.PUSH_ONE_SIDED)
+PUSH_ONE_SIDED = False
+PUSH_ONE_SIDED_MARGIN = 1.3
+
+#Friction saturation cost (FA drones; N): asks for force until the model's friction reaches its limit against the
+#wanted motion, i.e. until the pad would break free (MPC_controller.FRICTION_SATURATION_TOLERANCE; FA hexa 0.1).
+#PUSH_TERM: the push term on FA drones (True/False; None = the drone's setting: FA hexa off, the friction cost replaces
+#it; the push version tracks ~1 mm better with twice the rotor activity)
+FRICTION_SATURATION_TOLERANCE = None
+PUSH_TERM = None
+
+#Pad tracking in contact (BODY_TRACKING drones; m, None = off): the pad's in-plane position as well as the COM's, at the
+#contact steps. With the COM alone, friction rotated the rod ~0.18 deg back: the pad 3.5-4 mm behind, COM on target
+#(MPC_controller.PAD_CONTACT_WEIGHT; FA hexa 0.005)
+PAD_CONTACT_TOLERANCE = None
+
+#Slide integrator (s, None = off): while the pad slides, the in-plane pad error integrates into a shift of the pad
+#reference (shift += error x dt / SLIDE_INTEGRAL_TIME, at most SLIDE_INTEGRAL_LIMIT), so a steady lag (the model's
+#friction 5-6% low, cost balance) gets taken out. It decays the same way when the reference isn't sliding, and resets
+#when the contact phase ends.
+SLIDE_INTEGRAL_TIME = None     # None = the drone's setting (FA hexa 0.5, quad off); 0 = off
+SLIDE_INTEGRAL_LIMIT = 0.015    # m
+
+#One-sided pull-off at release (FA drones; True/False, None = the drone's setting: FA hexa on): the pull-off as a floor
+#(force away from the wall >= 0.2 N) instead of a quadratic toward 0.2 N, which also held back a strong retreat
+#(MPC_controller.PULL_OFF_ONE_SIDED)
+PULL_OFF_ONE_SIDED = None
 
 #==================================================================================
 
@@ -149,10 +223,33 @@ if device.type == "cuda":
 drone_name = MPC_controller.use_drone(model)
 if SWING_TOLERANCE is not None:
     MPC_controller.SWING_WEIGHT = 1 / SWING_TOLERANCE**2 if SWING_TOLERANCE > 0 else 0.0
+for name, value in [("FORCE_INTO_WALL_CHANGE_TOLERANCE", FORCE_INTO_WALL_CHANGE_TOLERANCE),
+                    ("ROTOR_CHANGE_TOLERANCE", ROTOR_CHANGE_TOLERANCE),
+                    ("FRICTION_SATURATION_TOLERANCE", FRICTION_SATURATION_TOLERANCE)]:
+    if value is not None:
+        setattr(MPC_controller, name, value if value > 0 else None)
+if PUSH_TERM is not None:
+    MPC_controller.PUSH_TERM = PUSH_TERM
+if SLIDE_INTEGRAL_TIME is None:
+    SLIDE_INTEGRAL_TIME = MPC_controller.SLIDE_INTEGRAL_TIME
+if FRICTION_SETTLE_TIME is None:
+    FRICTION_SETTLE_TIME = MPC_controller.FRICTION_SETTLE_TIME
+if PULL_OFF_ONE_SIDED is not None:
+    MPC_controller.PULL_OFF_ONE_SIDED = PULL_OFF_ONE_SIDED
+if PAD_CONTACT_TOLERANCE is not None:
+    MPC_controller.PAD_CONTACT_WEIGHT = 1 / PAD_CONTACT_TOLERANCE**2 if PAD_CONTACT_TOLERANCE > 0 else None
+MPC_controller.PUSH_ONE_SIDED, MPC_controller.PUSH_ONE_SIDED_MARGIN = PUSH_ONE_SIDED, PUSH_ONE_SIDED_MARGIN
+if LEVEL_ATTITUDE:
+    MPC_controller.COMMAND_TOLERANCE = MPC_controller.COMMAND_TOLERANCE.copy()
+    MPC_controller.COMMAND_TOLERANCE[0:2] = LEVEL_FORCE_TOLERANCE
+    MPC_controller.ATTITUDE_WEIGHT = MPC_controller.ROD_PITCH_WEIGHT = 1 / LEVEL_ATTITUDE_TOLERANCE**2
+    if LEVEL_YAW:
+        MPC_controller.ROD_YAW_WEIGHT = 1 / LEVEL_ATTITUDE_TOLERANCE**2
 MOTOR_MIN, MOTOR_MAX, INPUT_SIZE = MPC_controller.MOTOR_MIN, MPC_controller.MOTOR_MAX, MPC_controller.INPUT_SIZE
 print(f"drone: {drone_name} ({model.num_rotors} rotors, {INPUT_SIZE} commands, rotor speed limit {MOTOR_MAX:.0f} rad/s)")
 print(f"friction mu: {model.friction_mu:.3f} (the network's sliding Ft/Fn; learned mu {model.friction_mu_learned:.3f}), "
-      f"push margin {MPC_controller.PUSH_MARGIN}")
+      f"push margin {MPC_controller.PUSH_MARGIN} (push term {'on' if MPC_controller.PUSH_TERM else 'off'}), "
+      f"friction saturation {MPC_controller.FRICTION_SATURATION_TOLERANCE}, rotor change {MPC_controller.ROTOR_CHANGE_TOLERANCE}")
 
 #The MPC runs once per model step, and the sim steps once per MPC step (the sim records the pose for its
 #finite-difference velocities once per model step, so a shorter sim step would hand the MPC a stale state)
@@ -178,10 +275,13 @@ hover_command = model.hover_command(hover_input)
 
 if SIMULATOR == "isaac":
     from isaac_simulator import IsaacDroneSim as DroneSim
+elif SIMULATOR == "isaaclab3":
+    from isaaclab3_simulator import IsaacLab3DroneSim as DroneSim
 else:
     DroneSim = MujocoDroneSim
+physics_dt = {} if PHYSICS_DT is None else {"physics_dt": PHYSICS_DT}
 sim = DroneSim(model.cfg, wall_normal_vector, wall_center_point, wind_vector, motor_tau=MPC_controller.MOTOR_TAU,
-               friction=WALL_FRICTION, show_viewer=False)
+               friction=WALL_FRICTION, show_viewer=False, **physics_dt)
 state_vector_current = sim.reset(trajectory_generator.initial_state, hover_input)
 
 #The inner loop the sim runs and the one the MPC predicts through (same math and gains), and the motor lag over one
@@ -193,7 +293,8 @@ model.inner_loop = InnerLoop(model.cfg, inner_loop_config, device=model.device)
 model.motor_lag = motor_lag_factors(MPC_dt)
 
 #The friction estimator (on the CPU model) and the yaw limit on the reference normal force
-friction_estimator = FrictionScaleEstimator(model_cpu, (MOTOR_MIN, MOTOR_MAX), initial=FRICTION_SCALE) \
+friction_estimator = FrictionScaleEstimator(model_cpu, (MOTOR_MIN, MOTOR_MAX), initial=FRICTION_SCALE,
+                                           settle_steps=round(FRICTION_SETTLE_TIME / MPC_dt)) \
     if ESTIMATE_FRICTION else None
 yaw_force_limit = None
 if YAW_FORCE_LIMIT is not None:
@@ -206,7 +307,7 @@ if YAW_FORCE_LIMIT is not None:
 model_params = dict(k_f=model.motor_kf, mass=model.mass, gravity=float(model.cfg.gravity),
                     mu=model.friction_mu * FRICTION_SCALE, contact_radius=float(model.cfg.pad_contact_radius),
                     dt=MPC_dt, mixer=model.thrust_mixer() if model.planar else None, allocation=model.allocation,
-                    planar=model.planar, pad_offset=pad_offset)
+                    planar=model.planar, pad_offset=pad_offset, inertia=np.asarray(model.cfg.inertia, dtype=float))
 
 #Everything this run used, so the results can be matched to them later (the controller's tuning included)
 controller_settings = {name: (value.tolist() if isinstance(value, np.ndarray) else value)
@@ -217,6 +318,15 @@ settings = dict(name=RUN_NAME, seed=SEED, scenario=SCENARIO, drawn_path=str(draw
                 wall_yaw_range=list(WALL_YAW_RANGE), wall_friction=WALL_FRICTION, horizon_length=HORIZON_LENGTH,
                 model_path=str(MODEL_PATH), estimate_friction=ESTIMATE_FRICTION, friction_scale=FRICTION_SCALE,
                 yaw_force_limit=YAW_FORCE_LIMIT, update_deadline=UPDATE_DEADLINE, mpc_dt=MPC_dt, inner_loop=asdict(inner_loop_config),
+                retouch=RETOUCH, retouch_gap=RETOUCH_GAP, retouch_ramp_time=RETOUCH_RAMP_TIME,
+                rotor_change_tolerance=MPC_controller.ROTOR_CHANGE_TOLERANCE, heading_blend_time=HEADING_BLEND_TIME,
+                level_attitude=LEVEL_ATTITUDE, level_attitude_tolerance=LEVEL_ATTITUDE_TOLERANCE,
+                level_force_tolerance=LEVEL_FORCE_TOLERANCE, level_yaw=LEVEL_YAW,
+                push_one_sided=PUSH_ONE_SIDED, push_one_sided_margin=PUSH_ONE_SIDED_MARGIN,
+                pad_contact_tolerance=PAD_CONTACT_TOLERANCE, slide_integral_time=SLIDE_INTEGRAL_TIME,
+                slide_integral_limit=SLIDE_INTEGRAL_LIMIT, pull_off_one_sided=MPC_controller.PULL_OFF_ONE_SIDED,
+                friction_saturation_tolerance=MPC_controller.FRICTION_SATURATION_TOLERANCE, push_term=MPC_controller.PUSH_TERM,
+                friction_settle_time=FRICTION_SETTLE_TIME,
                 controller=controller_settings, wind_vector=wind_vector.tolist(),
                 wall_normal_vector=wall_normal_vector.tolist(), wall_center_point=wall_center_point.tolist())
 with open(RUN_FOLDER / "settings.json", "w") as file:
@@ -230,6 +340,12 @@ steps = len(t)
 
 state_vector = np.zeros((steps + 1, STATE_SIZE))
 state_vector[0] = state_vector_current
+
+#Start heading blend: the COM -> pad vector at the drone's actual heading, minus the one the COM reference uses
+heading_offset = None
+if HEADING_BLEND_TIME and MPC_controller.BODY_TRACKING:
+    heading_offset = (quat_to_rot_matrix_np(state_vector_current[6:10]) @ pad_offset
+                      - MPC_controller.body_reference(wall_normal_vector, pad_offset))
 
 #input_vector[i] is the command applied between states[i] and states[i+1]
 input_vector = np.full((steps + 1, INPUT_SIZE), np.nan)
@@ -247,6 +363,7 @@ friction_scale_history = np.full(steps + 1, float(FRICTION_SCALE))     #the fric
 friction_estimate_updated = np.zeros(steps + 1, dtype=bool)            #whether the estimator updated (pad sliding)
 late_update = np.zeros(steps + 1, dtype=bool)                          #whether the update was late (previous plan flown)
 used_reference_force_history = np.full(steps + 1, np.nan)              #the reference F_n tracked, after the yaw limit
+slide_shift_history = np.zeros(steps + 1)                             #the slide integrator's shift (m)
 planned_output_history = np.full((steps + 1, HORIZON_LENGTH + 1, model.output_size), np.nan, dtype=np.float32)
 
 #Time spent in each part of each simulation step (s), saved as timing_<name>. mpc_total is the controller's own time
@@ -280,6 +397,7 @@ def save_run_data(steps_done):
              friction_scale=friction_scale_history[:steps_done + 1],
              friction_estimate_updated=friction_estimate_updated[:steps_done + 1],
              used_reference_force=used_reference_force_history[:steps_done + 1],
+             slide_shift=slide_shift_history[:steps_done + 1],
              late_update=late_update[:steps_done + 1],
              planned_outputs=planned_output_history[:steps_done + 1],
              initial_state=trajectory_generator.initial_state,
@@ -300,6 +418,9 @@ def save_run_data(steps_done):
 #-------------------- Simulation loop ---------------------------------------------
 
 crash_logged = False
+retouch_time = None          #time since the pad got back to the wall, while a re-touch ramp runs (RETOUCH)
+touched = False              #whether the pad has touched in this contact phase (RETOUCH)
+slide_shift = np.zeros(3)    #the slide integrator's pad reference shift (SLIDE_INTEGRAL_TIME)
 print("Starting simulation:", steps, "steps")
 for step, time_now in enumerate(t):
     print("Time step:", step)
@@ -355,6 +476,14 @@ for step, time_now in enumerate(t):
                               else model.friction_mu * FRICTION_SCALE)
     used_reference_force_history[step] = reference_window["normal_force"][0]
 
+    #Start heading blend: the pad reference shifted so the COM reference starts where the COM is (see HEADING_BLEND_TIME)
+    if heading_offset is not None and time_now < HEADING_BLEND_TIME:
+        s_blend = np.clip((time_now + MPC_dt * np.arange(HORIZON_LENGTH + 1)) / HEADING_BLEND_TIME, 0.0, 1.0)
+        fade = 1 - s_blend**3 * (10 - 15 * s_blend + 6 * s_blend**2)
+        fade_rate = -30 * s_blend**2 * (1 - s_blend)**2 / HEADING_BLEND_TIME
+        reference_window["pad_position"] = reference_window["pad_position"] - fade[:, None] * heading_offset
+        reference_window["pad_velocity"] = reference_window["pad_velocity"] - fade_rate[:, None] * heading_offset
+
     #The previous plan moved by one step, with its last command repeated
     rollout_input_sequence = np.vstack([input_sequence[1:], input_sequence[-1:]])
 
@@ -390,6 +519,42 @@ for step, time_now in enumerate(t):
     nom_states, nom_outputs = list(to_np(nominal_states)), list(to_np(nominal_outputs))
     model_pad_distance_history[step + 1] = nom_outputs[0][12]
     timing_history["outputs_copy"][step] = timer(device) - section_start
+
+    #Re-touch: the pad off the wall while the reference wants contact restarts the force ramp (see RETOUCH)
+    if RETOUCH:
+        pad_gap = nom_outputs[0][12] - model_params["contact_radius"]
+        in_contact_phase = reference_window["contact_flag"][0] > 0.5
+        touched = touched or (in_contact_phase and pad_gap <= RETOUCH_GAP)
+        if not in_contact_phase:
+            touched, retouch_time = False, None
+        MPC_controller.RETOUCH_APPROACH_GAP = RETOUCH_GAP if touched else None
+        if touched and pad_gap > RETOUCH_GAP:
+            if retouch_time is None or retouch_time > 0:
+                log_event("retouch", f"pad {1000 * pad_gap:.2f} mm off the wall - force ramp restarted")
+            retouch_time = 0.0
+        elif retouch_time is not None:
+            retouch_time += MPC_dt
+        if retouch_time is not None:
+            s_ramp = np.clip((retouch_time + MPC_dt * np.arange(HORIZON_LENGTH + 1)) / RETOUCH_RAMP_TIME, 0.0, 1.0)
+            reference_window["normal_force"] = reference_window["normal_force"] * s_ramp**3 * (10 - 15 * s_ramp + 6 * s_ramp**2)
+            used_reference_force_history[step] = reference_window["normal_force"][0]
+            if retouch_time >= RETOUCH_RAMP_TIME:
+                retouch_time = None
+
+    #Slide integrator: the in-plane pad error while sliding shifts the pad reference (see SLIDE_INTEGRAL_TIME)
+    if SLIDE_INTEGRAL_TIME:
+        in_plane = np.eye(3) - np.outer(wall_normal_vector, wall_normal_vector)
+        reference_speed = np.linalg.norm(in_plane @ reference_window["pad_velocity"][0])
+        if reference_window["contact_flag"][0] <= 0.5:
+            slide_shift[:] = 0.0
+        elif reference_speed > 0.02:
+            slide_shift += in_plane @ (reference_window["pad_position"][0] - nom_outputs[0][3:6]) * MPC_dt / SLIDE_INTEGRAL_TIME
+            slide_shift *= min(1.0, SLIDE_INTEGRAL_LIMIT / max(np.linalg.norm(slide_shift), 1e-12))
+        else:
+            slide_shift *= np.exp(-MPC_dt / SLIDE_INTEGRAL_TIME)
+        in_contact = (reference_window["contact_flag"] > 0.5)[:, None]
+        reference_window["pad_position"] = reference_window["pad_position"] + in_contact * slide_shift
+        slide_shift_history[step] = np.linalg.norm(slide_shift)
 
     #The QP about that plan, solved: the new command sequence and the outputs it planned on
     input_sequence, planned_outputs = mpc_control_batched(

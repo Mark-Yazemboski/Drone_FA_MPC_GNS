@@ -1,5 +1,5 @@
 #Runs the MPC run file over a set of scenarios and seeds, one after another, then prints the results table.
-#Each run is the run file with RUN_NAME, SCENARIO, SEED (and anything in OVERRIDES) swapped in, written to a temporary
+#Each run is the run file with RUN_NAME, SCENARIO, SEED (and OVERRIDES and its VARIANTS entry) swapped in, written to a temporary
 #copy next to it, so the run file itself is never changed. Results go to MPC_runs/<run name>/ as usual, and each
 #run's console output to MPC_runs/<run name>.log. A run file that still saves run_data.npz and events.csv gets those
 #renamed to <run name>.npz and <run name>_events.csv after each run.
@@ -16,16 +16,23 @@ from pathlib import Path
 
 #---------------------------------- Sweep settings ----------------------------------------
 RUN_FILE = "MPC_Aerial_Manipulator.py"     # the run file to sweep (its other settings are used as they are)
-NAME_PREFIX = "FA_swing1"                 # run names are <prefix>_<scenario>_<seed>
-SCENARIOS = ["line_vertical", "line_horizontal", "circle"]   # swing row test: compare with FA_sweep5
-SEEDS = [7, 42, 1234]
+SCENARIOS = ["push", "line_vertical", "line_horizontal", "circle"]
+SEEDS = [7, 42, 1234]                     # sweep 5's seeds: FA_sweep5 is the baseline
 #Extra run-file settings for every run of the sweep: name -> Python expression, written as NAME = expression
 OVERRIDES = {
     "ESTIMATE_FRICTION": "True",
     "PUSH_FORCE": "3.0",
-    "WIND_RANGE": "(0.5, 3.0)",           # the first FA sweep's wind: seeds 7 / 42 / 1234 get 0.69 / 1.44 / 0.98 m/s
+    "WIND_RANGE": "(0.5, 3.0)",           # sweep 5's wind: seeds 7 / 42 / 1234 get 0.69 / 1.44 / 0.98 m/s
     "UPDATE_DEADLINE": "None",            # timing doesn't mix into the tuning results
-    "SWING_TOLERANCE": "1.0",             # N at the pad; FA_sweep5 had no swing row
+}
+#Variants: run name prefix -> settings on top of OVERRIDES. Each runs every scenario and seed, unless it lists its own
+#"SCENARIOS" / "SEEDS" (comment a variant out to skip it). The FA hexa's defaults are FA_tight's.
+#
+#Pipeline step 2: the MPC flying Isaac Lab 3 (0.5 ms physics) with the Isaac Lab 3 model, against FA_tight.
+#Run inside the Isaac Lab 3 environment. FA_il3_05 so the old 2 ms FA_il3 runs aren't skipped.
+IL3_MODEL = 'Path(__file__).resolve().parent / "MPC_Model" / "hexa_20ms_Issac3_mojoco_warp_final.pt"'     # your Isaac Lab 3 model file
+VARIANTS = {
+    "FA_il3_05": {"SIMULATOR": '"isaaclab3"', "MODEL_PATH": IL3_MODEL},
 }
 SKIP_DONE = True                          # skip runs whose results are already in MPC_runs (to resume a sweep)
 
@@ -58,10 +65,11 @@ def with_setting(text, name, expression):
     return new_text
 
 
-runs = [(scenario, seed) for scenario in SCENARIOS for seed in SEEDS]
+runs = [(prefix, scenario, seed) for prefix, settings in VARIANTS.items()
+        for scenario in settings.get("SCENARIOS", SCENARIOS) for seed in settings.get("SEEDS", SEEDS)]
 finished = []
-for number, (scenario, seed) in enumerate(runs, 1):
-    name = f"{NAME_PREFIX}_{scenario}_{seed}"
+for number, (prefix, scenario, seed) in enumerate(runs, 1):
+    name = f"{prefix}_{scenario}_{seed}"
     run_folder = folder / "MPC_runs" / name
     if run_folder.is_dir():
         name_files(run_folder)
@@ -71,7 +79,8 @@ for number, (scenario, seed) in enumerate(runs, 1):
         continue
 
     text = source
-    for setting, expression in {"RUN_NAME": repr(name), "SCENARIO": repr(scenario), "SEED": str(seed), **OVERRIDES}.items():
+    for setting, expression in {"RUN_NAME": repr(name), "SCENARIO": repr(scenario), "SEED": str(seed), **OVERRIDES,
+                 **{key: value for key, value in VARIANTS[prefix].items() if key not in ("SCENARIOS", "SEEDS")}}.items():
         text = with_setting(text, setting, expression)
     temporary = folder / f"_sweep_{name}.py"
     temporary.write_text(text)
